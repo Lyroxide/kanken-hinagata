@@ -45,7 +45,7 @@ export const samplePaper: Paper = {
   ],
 
   kaki: [
-    { text: '【ヒカラ】びた喉を潤す。', answer: '乾涸' },
+    { text: '【ヒカラ】びた喉を潤す。', answer: '乾涸／干涸' },
     { text: '政宗は【トウソウ】を患い隻眼となった。', answer: '痘瘡' },
     { text: '【スソサバ】きの音とともに家元が現れる。', answer: '裾捌' },
     { text: '非業に斃れた者の【コンパク】が彷徨う。', answer: '魂魄' },
@@ -81,16 +81,16 @@ export const samplePaper: Paper = {
 
   yojiKaki: {
     items: [
-      { word: '慷慨憤激', reading: 'こうがい' },
-      { word: '孤陋寡聞', reading: 'ころう' },
-      { word: '濫竽充数', reading: 'らんう' },
-      { word: '霹靂閃電', reading: 'へきれき' },
-      { word: '銅駝荊棘', reading: 'どうだ' },
-      { word: '銘肌鏤骨', reading: 'るこつ' },
-      { word: '狐疑逡巡', reading: 'しゅんじゅん' },
-      { word: '韓信匍匐', reading: 'ほふく' },
-      { word: '春寒料峭', reading: 'りょうしょう' },
-      { word: '爬羅剔抉', reading: 'てきけつ' },
+      { word: '燕頷投筆', reading: 'えんがん' },
+      { word: '冒雨剪韮', reading: 'ぼうう' },
+      { word: '句駮省便', reading: 'こうはく' },
+      { word: '羊很狼貪', reading: 'ようこん' },
+      { word: '顚委勢峻', reading: 'てんい' },
+      { word: '鏃礪括羽', reading: 'かつう' },
+      { word: '黛蓄膏渟', reading: 'こうてい' },
+      { word: '馬遅枚速', reading: 'ばいそく' },
+      { word: '緇林杏壇', reading: 'きょうだん' },
+      { word: '陰鷙鉗伏', reading: 'けんぷく' },
     ],
     dummies: [],
   },
