@@ -1,0 +1,62 @@
+import { expect, test } from 'vitest';
+import { setMarkAnswer, splitInlineAnswer, toggleMark } from '../src/model/edit.ts';
+import type { Edit } from '../src/model/edit.ts';
+
+const parse = (shown: string): [string, number, number] => {
+  const [a, b, c] = shown.split('|');
+  return c === undefined ? [a + b, a.length, a.length] : [a + b + c, a.length, a.length + b.length];
+};
+const show = ({ text, start, end }: Edit) =>
+  start === end ? `${text.slice(0, start)}|${text.slice(start)}` : `${text.slice(0, start)}|${text.slice(start, end)}|${text.slice(end)}`;
+const mark = (shown: string, ...options: [style?: 'kaki' | 'yomi', options?: { single: boolean }]) => show(toggleMark(...parse(shown), ...options));
+
+test('marks the selection in the style its characters suggest', () => {
+  expect(mark('窓を|叩|く雨')).toBe('窓を［|叩|］く雨');
+  expect(mark('窓を|タタ|く雨')).toBe('窓を【|タタ|】く雨');
+  expect(mark('窓を|タタ|く雨', 'yomi')).toBe('窓を［|タタ|］く雨');
+  expect(mark('窓を| 叩　|く雨')).toBe('窓を ［|叩|］　く雨');
+});
+
+test('a caret alone stands for the word it touches', () => {
+  expect(mark('窓を|叩く雨')).toBe('窓を［|叩|］く雨');
+  expect(mark('窓をタ|タく雨')).toBe('窓を【|タタ|】く雨');
+  expect(mark('ひら|がな')).toBe('ひら|がな');
+});
+
+test('takes a mark off again, or changes its style', () => {
+  expect(mark('窓を［|叩|］く雨')).toBe('窓を|叩|く雨');
+  expect(mark('窓を【タ|タ｜叩】く雨')).toBe('窓を|タタ|く雨');
+  expect(mark('窓を|【タタ｜叩】|く雨')).toBe('窓を|タタ|く雨');
+  expect(mark('窓を【タ|タ｜叩】く雨', 'kaki')).toBe('窓を|タタ|く雨');
+  expect(mark('窓を【タ|タ｜叩】く雨', 'yomi')).toBe('窓を［|タタ|］く雨');
+});
+
+test('moves the mark of a field with one question, and only there', () => {
+  expect(mark('【アメ｜雨】が窓を|叩|く', undefined, { single: true })).toBe('アメが窓を［|叩|］く');
+  expect(mark('|アメ|が窓を［叩］く', 'kaki', { single: true })).toBe('【|アメ|】が窓を叩く');
+  expect(mark('【アメ｜雨】が窓を|叩|く')).toBe('【アメ｜雨】が窓を［|叩|］く');
+});
+
+test('a selection across marks or furigana replaces them', () => {
+  expect(mark('春の|夜［風｜かぜ］|に')).toBe('春の［|夜風|］に');
+  expect(mark('春の|〔夜／よ〕風|に')).toBe('春の［|夜風|］に');
+});
+
+test('leaves alone what cannot be marked', () => {
+  for (const shown of ['一行目|の終\n次|の行', '閉じ|ない［括弧|', '| |']) expect(mark(shown)).toBe(shown);
+});
+
+test('writes answers into the marks of a passage', () => {
+  const text = '【ハル】の［宵｜よい］と〔月／つき〕';
+  expect(setMarkAnswer(text, 0, '春')).toBe('【ハル｜春】の［宵｜よい］と〔月／つき〕');
+  expect(setMarkAnswer(text, 1, 'よ】い\n／しょう')).toBe('【ハル】の［宵｜よい／しょう］と〔月／つき〕');
+  expect(setMarkAnswer(text, 1, '')).toBe('【ハル】の［宵］と〔月／つき〕');
+  expect(setMarkAnswer(text, 2, '月')).toBe(text);
+});
+
+test('moves an answer typed inside the mark to the answer field', () => {
+  expect(splitInlineAnswer({ text: '【ハル｜春】の宵', answer: '' })).toEqual({ text: '【ハル】の宵', answer: '春' });
+  expect(splitInlineAnswer({ text: '春の［宵|よい］', answer: '古い答え' })).toEqual({ text: '春の［宵］', answer: 'よい' });
+  const untouched = { text: '【ハル】の宵', answer: '春' };
+  expect(splitInlineAnswer(untouched)).toBe(untouched);
+});

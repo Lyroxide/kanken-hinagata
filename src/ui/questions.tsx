@@ -1,0 +1,278 @@
+import { ArrowDown, ArrowUp, Plus, X } from 'lucide-preact';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { FontStore } from '../fonts/store.ts';
+import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
+import { splitInlineAnswer } from '../model/edit.ts';
+import { MAX_DUMMIES } from '../model/file.ts';
+import { hasChoices } from '../model/paper.ts';
+import type { Half, Paper, YojiChoice } from '../model/paper.ts';
+import { rowRef, rowsOf } from '../model/table.ts';
+import type { Table } from '../model/table.ts';
+import { ChoiceTools } from './choice-order.tsx';
+import { Dialog, IconButton, Segments } from './controls.tsx';
+import { Warnings } from './issues.tsx';
+import type { Issues } from './issues.tsx';
+import { MarkedField, ProseField } from './marked-field.tsx';
+import type { Change } from './sections.ts';
+
+interface Props {
+  name: Table;
+  paper: Paper;
+  change: Change;
+}
+
+export function rowRange(name: Table, tab: number, paper: Paper) {
+  const length = rowsOf(paper, name).length;
+  const splits: Partial<Record<Table, number>> = { yomi: 20, kaki: 18, tairui: 5 };
+  const split = splits[name];
+  return { from: tab && split ? split : 0, to: !tab && split ? split : length };
+}
+
+interface FieldProps {
+  name: string;
+  label: string;
+  value: string;
+  onValue: (text: string) => void;
+  hint?: string;
+  answer?: number;
+  class?: string;
+}
+
+export function Entry({ name, value, onValue, hint, answer, id, label }: Omit<FieldProps, 'label'> & { id?: string; label?: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const adding = useRef(false);
+  useLayoutEffect(() => {
+    if (!adding.current) return;
+    adding.current = false;
+    ref.current?.focus();
+    ref.current?.setSelectionRange(value.length, value.length);
+  }, [value]);
+  const input = <input class="field" id={id} name={name} aria-label={label} data-answer={answer} value={value} placeholder={hint}
+    ref={ref} spellcheck={false} autoComplete="off" onInput={(e) => onValue(e.currentTarget.value)} />;
+  if (answer === undefined) return input;
+  return (
+    <div class="answer-entry">
+      {input}
+      {value.trim() && !/[／/]\s*$/.test(value) && <IconButton class="add-answer" label="別解を追加"
+        onMouseDown={(e) => e.preventDefault()} onClick={() => {
+          adding.current = true;
+          onValue(value.trimEnd() + '／');
+        }}><Plus /></IconButton>}
+    </div>
+  );
+}
+
+export function Field({ label, class: name = '', ...props }: FieldProps) {
+  const id = useId();
+  return <div class={`input-label ${name}`}><label for={id}>{label}</label><Entry id={id} {...props} /></div>;
+}
+
+function Question({ name, paper, change, i }: Props & { i: number }) {
+  const ref = rowRef(name, i);
+  const input = (key: string, label: string, value: string, set: (p: Paper, value: string) => void, hint?: string, answer?: number, className?: string) =>
+    <Field name={key} label={label} value={value} onValue={(value) => change((p) => set(p, value), ref + key)}
+      hint={hint} answer={answer} class={className} />;
+  switch (name) {
+    case 'yomi':
+    case 'koji':
+    case 'kaki': {
+      const q = paper[name][i];
+      const reading = name === 'yomi';
+      return (
+        <MarkedField source={q.text} label={`${i + 1}番の問題文`} style={reading ? 'yomi' : 'kaki'}
+          placeholder={reading ? '問題文' : '問題文（書き取り部分はカタカナ）'}
+          onChange={(text, typing) => change((p) => {
+            p[name][i] = splitInlineAnswer({ text, answer: p[name][i].answer });
+          }, typing ? ref + '.text' : undefined)}>
+          {input('answer', '答え', q.answer, (p, value) => p[name][i].answer = value, reading ? 'ひらがな' : '漢字', 0, 'short-answer')}
+        </MarkedField>
+      );
+    }
+    case 'goi': {
+      const q = paper.goi.items[i];
+      return <>
+        <ProseField name="meaning" label="意味" source={q.meaning} placeholder="語の意味"
+          onChange={(v, typing) => change((p) => p.goi.items[i].meaning = v, typing ? ref + '.meaning' : undefined)} />
+        <div class="paired">
+          {input('answer', '答え', q.answer, (p, value) => p.goi.items[i].answer = value, '漢字', 0)}
+          {input('reading', '選択肢の読み', q.reading, (p, value) => p.goi.items[i].reading = value, 'ひらがな')}
+        </div>
+      </>;
+    }
+    case 'yojiKaki': {
+      const q = paper.yojiKaki.items[i];
+      return (
+        <div class="paired">
+          {input('word', '四字熟語', q.word, (p, value) => p.yojiKaki.items[i].word = value, '漢字四字', 0)}
+          {input('reading', i < 5 ? '前半の読み' : '後半の読み', q.reading, (p, value) => p.yojiKaki.items[i].reading = value,
+            yojiBlank(q, i).answers[0] || 'ひらがな')}
+        </div>
+      );
+    }
+    case 'yojiImi': {
+      const q = paper.yojiImi.items[i];
+      return <>
+        <ProseField name="meaning" label="解説・意味" source={q.meaning} placeholder="四字熟語の意味"
+          onChange={(v, typing) => change((p) => p.yojiImi.items[i].meaning = v, typing ? ref + '.meaning' : undefined)} />
+        <div class="paired">
+          {input('word', '四字熟語', q.word, (p, value) => p.yojiImi.items[i].word = value, '漢字四字')}
+          {input('reading', '傍線部の読み', q.reading, (p, value) => p.yojiImi.items[i].reading = value, 'ひらがな', 0)}
+        </div>
+        <ChangeHalf {...{ paper, change, i }} />
+      </>;
+    }
+    case 'jukujikun': {
+      const q = paper.jukujikun[i];
+      return (
+        <div class="paired">
+          {input('word', '熟字訓・当て字', q.word, (p, value) => p.jukujikun[i].word = value, '漢字')}
+          {input('reading', '読み', q.reading, (p, value) => p.jukujikun[i].reading = value, 'かな', 0)}
+        </div>
+      );
+    }
+    case 'onkun': {
+      const q = paper.onkun[i];
+      return (
+        <div class="paired">
+          {input('jukugo', '熟語', q.jukugo, (p, value) => p.onkun[i].jukugo = value, '健勝')}
+          {input('on', '音読み', q.on, (p, value) => p.onkun[i].on = value, 'けんしょう', 0)}
+          {input('kunWord', '訓読みの語', q.kunWord, (p, value) => p.onkun[i].kunWord = value, '勝れる')}
+          {input('kun', '訓読み（送りがなを除く）', q.kun, (p, value) => p.onkun[i].kun = value, 'すぐ', 1)}
+        </div>
+      );
+    }
+    case 'tairui': {
+      const q = paper.tairui.items[i];
+      return (
+        <div class="triplet">
+          {input('word', '問題の語', q.word, (p, value) => p.tairui.items[i].word = value)}
+          {input('answer', i < 5 ? '対義語' : '類義語', q.answer, (p, value) => p.tairui.items[i].answer = value, '漢字', 0)}
+          {input('reading', '選択肢の読み', q.reading, (p, value) => p.tairui.items[i].reading = value)}
+        </div>
+      );
+    }
+  }
+}
+
+function HalfPicker({ choice, set }: { choice: YojiChoice; set: (half: Half) => void }) {
+  return <Segments label="傍線の位置" options={[[ 'first', '前半' ], [ 'last', '後半' ]]} value={choice.half} onChange={set} />;
+}
+
+function ChangeHalf({ paper, change, i }: { paper: Paper; change: Change; i: number }) {
+  const choice = paper.yojiImi.items[i];
+  const [pending, setPending] = useState<Half | null>(null);
+  const [reading, setReading] = useState('');
+  const select = (half: Half) => {
+    if (half === choice.half) return;
+    if (!choice.reading.trim()) return change((p) => p.yojiImi.items[i].half = half);
+    setReading(choice.reading);
+    setPending(half);
+  };
+  const cancel = () => setPending(null);
+  return (
+    <div class="half-select">
+      傍線の位置<HalfPicker choice={choice} set={select} />
+      {pending && <Dialog title="傍線部の読みを確認" onClose={cancel}>
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          change((p) => {
+            p.yojiImi.items[i].half = pending;
+            p.yojiImi.items[i].reading = reading;
+          });
+          cancel();
+        }}>
+          <div class="dialog-body stack">
+            <label>{pending === 'first' ? '前半' : '後半'}「{splitYoji(choice.word)[pending === 'first' ? 0 : 1]}」の読み
+              <input class="field" data-autofocus="" value={reading} onFocus={(e) => e.currentTarget.select()}
+                onInput={(e) => setReading(e.currentTarget.value)} />
+            </label>
+          </div>
+          <footer class="dialog-footer">
+            <button type="button" class="button" onClick={cancel}>キャンセル</button>
+            <button class="button primary">変更</button>
+          </footer>
+        </form>
+      </Dialog>}
+    </div>
+  );
+}
+
+function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
+  if (!hasChoices(name)) return null;
+  const choices = paper[name].dummies;
+  const minimum = name === 'goi' || name === 'yojiImi' ? 3 : 0;
+  return (
+    <div class="dummies">
+      <div class="row-heading">
+        <h3>答え以外の選択肢</h3>
+        <button class="text-tool" disabled={choices.length >= MAX_DUMMIES} onClick={() => change((p) => {
+          if (name === 'yojiImi') p.yojiImi.dummies.push({ word: '', half: 'first' });
+          else p[name].dummies.push('');
+        })}><Plus />追加</button>
+      </div>
+      {choices.map((choice, i) => {
+        const ref = `${name}.dummies.${i}`;
+        return (
+          <div data-field={ref}>
+            <div class="dummy">
+              <input class="field" name={typeof choice === 'string' ? 'reading' : 'word'} aria-label={`答え以外の選択肢${i + 1}`} spellcheck={false}
+                placeholder={name === 'yojiImi' ? '四字熟語' : 'ひらがな'}
+                value={typeof choice === 'string' ? choice : choice.word}
+                onInput={(e) => {
+                  const value = e.currentTarget.value;
+                  change((p) => {
+                    if (name === 'yojiImi') p.yojiImi.dummies[i].word = value;
+                    else p[name].dummies[i] = value;
+                  }, ref);
+                }} />
+              {typeof choice !== 'string' && <HalfPicker choice={choice} set={(half) => change((p) => p.yojiImi.dummies[i].half = half)} />}
+              {i >= minimum && <IconButton label="選択肢を削除" onClick={() => change((p) => {
+                p[name].dummies.splice(i, 1);
+                remapChoices(p, name, 'dummies', (n) => n === i ? -1 : n > i ? n - 1 : n);
+              })}><X /></IconButton>}
+            </div>
+            <Warnings problems={issues.get(ref)} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function Questions(props: Props & { tab: number; issues: Issues; fonts?: FontStore }) {
+  const { name, paper, change, tab, issues } = props;
+  const { from, to } = rowRange(name, tab, paper);
+  const swap = (i: number, j: number) => change((p) => {
+    const rows = rowsOf(p, name);
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    if (hasChoices(name)) remapChoices(p, name, 'items', (n) => n === i ? j : n === j ? i : n);
+  });
+  return (
+    <>
+      {hasChoices(name) && <ChoiceTools {...{ name, paper, change }} fonts={props.fonts} />}
+      {Array.from({ length: to - from }, (_, index) => {
+        const i = from + index;
+        const ref = rowRef(name, i);
+        const warnings = issues.get(ref);
+        const canMove = (toIndex: number) => toIndex >= from && toIndex < to &&
+          (name !== 'yojiKaki' || yojiHalf(i) === yojiHalf(toIndex));
+        return (
+          <div class="question-row" key={ref} data-field={ref} role="group" aria-label={`${i + 1}番`}>
+            <div class="number-col">
+              <span class="number">{name === 'onkun' ? 'アイウエオ'[i] : i + 1}</span>
+              <div class="move-tools">
+                <IconButton label="上へ移動" disabled={!canMove(i - 1)} onClick={() => swap(i, i - 1)}><ArrowUp /></IconButton>
+                <IconButton label="下へ移動" disabled={!canMove(i + 1)} onClick={() => swap(i, i + 1)}><ArrowDown /></IconButton>
+              </div>
+            </div>
+            <div class="question-fields">
+              <Question {...props} i={i} />
+              <Warnings problems={warnings} />
+            </div>
+          </div>
+        );
+      })}
+      <Dummies {...props} />
+    </>
+  );
+}

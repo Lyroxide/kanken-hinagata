@@ -1,0 +1,33 @@
+{
+  "name": "kanken-moshi-maker",
+  "private": true,
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run --maxWorkers=1",
+    "test:print": "node tools/print-test.ts",
+    "test:browser": "pnpm build && node tools/browser-test.ts",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "lucide-preact": "^1.95.0",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.12",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <rect x="1" y="1" width="38" height="38" rx="4" fill="#b7352a"/>
+  <rect x="3.6" y="3.6" width="32.8" height="32.8" rx="2" fill="none" stroke="#fff" stroke-width="1.15"/>
+  <text x="20" y="29" text-anchor="middle" font-size="25" font-weight="900" fill="white" font-family="Noto Serif CJK JP,Yu Mincho,serif">模</text>
+</svg>

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vite/
+*.local
+.DS_Store
+tools/fonts-src/
+out/
+*.pdf
+*.sqlite*
+*.db

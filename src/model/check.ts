@@ -1,0 +1,320 @@
+import type { Fonts } from '../layout/display.ts';
+import { kanaNumbers, passageCounts, passageMarks } from './answers.ts';
+import { choiceReadings, graphemes, splitYoji, yojiHalf } from './choices.ts';
+import { inspectField, kanjiMessage } from './kanji.ts';
+import type { KanjiIssue } from './kanji.ts';
+import { alternatives, parseMarkup, parseQuestion } from './markup.ts';
+import type { MarkStyle } from './markup.ts';
+import { checkOverlaps } from './overlaps.ts';
+import type { Overlap } from './overlaps.ts';
+import { COUNTS } from './paper.ts';
+import type { Paper, Question } from './paper.ts';
+
+export type Section = 'meta' | 'yomi' | 'kaki' | 'goi' | 'yoji' | 'jukujikun' | 'onkun' | 'tairui' | 'koji' | 'passages';
+
+export const sectionFor = (ref: string): Section => ref.startsWith('yoji') ? 'yoji' : ref.split('.')[0] as Section;
+
+export interface Problem {
+  /** The field it is about, as in HitItem: a path into the paper, counting from 0. */
+  ref: string;
+  section: Section;
+  level: 'missing' | 'warning';
+  blocksPrint?: true;
+  kanji?: KanjiIssue;
+  overlap?: Overlap;
+  message: string;
+}
+
+const HIRAGANA = /^[ぁ-ゖー]+$/;
+const KATAKANA = /^[ァ-ヺー]+$/;
+const KANA = /^[ぁ-ゖァ-ヺー・]+$/;
+const KANJI = /\p{Script=Han}/u;
+const NOT_HIRAGANA = 'にひらがな以外の文字があります';
+const EXPOSED_ANSWER = /[【［][^】］\n]*[｜|]|[｜|][^【［\n]*[】］]/;
+
+const DUMMY = '答えにならない選択肢';
+const filled = (text: string) => !!alternatives(text).length;
+
+class Report {
+  readonly problems: Problem[];
+  readonly section: Section;
+  readonly ref: string;
+  readonly who: string;
+
+  constructor(problems: Problem[], section: Section, ref: string, who: string) {
+    this.problems = problems;
+    this.section = section;
+    this.ref = ref;
+    this.who = who;
+  }
+
+  missing(message: string) {
+    this.problems.push({ ref: this.ref, section: this.section, level: 'missing', message: this.who + message });
+  }
+
+  warn(message: string) {
+    this.problems.push({ ref: this.ref, section: this.section, level: 'warning', message: this.who + message });
+  }
+
+  block(message: string) {
+    this.problems.push({ ref: this.ref, section: this.section, level: 'warning', blocksPrint: true, message: this.who + message });
+  }
+
+  spelling(kanji: KanjiIssue, who: string) {
+    this.problems.push({ ref: this.ref, section: this.section, level: 'warning', kanji, message: who + kanjiMessage(kanji) });
+  }
+
+  started(parts: Record<string, string>): boolean {
+    const names = Object.keys(parts);
+    const empty = names.filter((name) => !filled(parts[name]));
+    if (empty.length === names.length) this.missing('がまだ空欄です');
+    else for (const name of empty) this.missing(`の${name}がありません`);
+    return empty.length < names.length;
+  }
+
+  expect(pattern: RegExp, name: string, value: string, wrong: string) {
+    const odd = alternatives(value).find((v) => !pattern.test(v));
+    if (odd) this.warn(`の${name}「${odd}」${wrong}`);
+  }
+
+  hiragana(name: string, value: string) {
+    this.expect(HIRAGANA, name, value, NOT_HIRAGANA);
+  }
+
+  kanji(name: string, value: string) {
+    this.expect(KANJI, name, value, 'に漢字がありません');
+  }
+
+  fourKanji(word: string) {
+    const odd = alternatives(word).find((w) => graphemes(w).length !== 4);
+    if (odd) this.warn(`の「${odd}」が四文字ではありません`);
+  }
+
+  plain(...texts: string[]) {
+    if (texts.some((text) => EXPOSED_ANSWER.test(text))) this.block('に答えの記号が残っています。問題と答えは別の欄に入力してください');
+  }
+}
+
+export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
+  const problems: Problem[] = [];
+  const at = (section: Section, ref: string, who = '') => new Report(problems, section, ref, who);
+
+  const questions = (section: 'yomi' | 'kaki' | 'koji', style: MarkStyle) =>
+    paper[section].forEach((question, i) => checkQuestion(at(section, `${section}.${i}`, `${i + 1}番`), question, style));
+
+  const box = (section: Section, path: string, items: string[], dummies: string[], who = '') => {
+    const refs = [...items.map((_, i) => `${path}.items.${i}`), ...dummies.map((_, i) => `${path}.dummies.${i}`)];
+    const seen = new Set<string>();
+    [...items, ...dummies].forEach((entry, i) => {
+      const report = at(section, refs[i], who);
+      report.plain(entry);
+      const answer = path === 'goi' ? paper.goi.items[i]?.answer : path === 'tairui' ? paper.tairui.items[i]?.answer : undefined;
+      for (const shown of choiceReadings({ reading: entry, answer })) {
+        if (seen.has(shown)) report.warn(`選択肢の「${shown}」が重複しています`);
+        seen.add(shown);
+      }
+    });
+  };
+  const blankDummies = (section: Section, path: string, dummies: string[], who = '') => {
+    const blank = dummies.flatMap((dummy, i) => (filled(dummy) ? [] : [i]));
+    if (blank.length) at(section, `${path}.dummies.${blank[0]}`, who).missing(`${DUMMY}があと${blank.length}つ空欄です`);
+  };
+  const dummyReadings = (section: Section, path: string, dummies: string[], who = '') =>
+    dummies.forEach((dummy, i) => at(section, `${path}.dummies.${i}`, `${who}${DUMMY}`).hiragana('読み', dummy));
+
+  if (!paper.meta.title.trim()) at('meta', 'meta.title').missing('模試の名前がまだ空欄です');
+
+  questions('yomi', 'yomi');
+  questions('kaki', 'kaki');
+
+  const { goi, yojiKaki, yojiImi, tairui } = paper;
+  goi.items.forEach(({ meaning, answer, reading }, i) => {
+    const report = at('goi', `goi.items.${i}`, `${i + 1}番`);
+    if (!report.started({ 意味: meaning, 答え: answer, 読み: reading })) return;
+    checkDelimiters(report, meaning);
+    report.kanji('答え', answer);
+    report.hiragana('読み', reading);
+  });
+  blankDummies('goi', 'goi', goi.dummies);
+  dummyReadings('goi', 'goi', goi.dummies);
+  box('goi', 'goi', goi.items.map((item) => item.reading), goi.dummies);
+
+  yojiKaki.items.forEach(({ word, reading }, i) => {
+    const report = at('yoji', `yojiKaki.items.${i}`, `問1の${i + 1}番`);
+    if (!report.started({ 四字熟語: word, 読み: reading })) return;
+    report.plain(word);
+    report.fourKanji(word);
+    const visible = yojiHalf(i) === 'first' ? 1 : 0;
+    const shown = new Set(alternatives(word).map((entry) => splitYoji(entry)[visible]));
+    if (shown.size > 1) report.warn('の別解で、問題に印刷される二字が一致していません');
+    report.hiragana('読み', reading);
+  });
+  dummyReadings('yoji', 'yojiKaki', yojiKaki.dummies, '問1の');
+  box('yoji', 'yojiKaki', yojiKaki.items.map((item) => item.reading), yojiKaki.dummies, '問1の');
+
+  yojiImi.items.forEach(({ meaning, word, reading }, i) => {
+    const report = at('yoji', `yojiImi.items.${i}`, `問2の${i + 1}番`);
+    if (!report.started({ 意味: meaning, 四字熟語: word, 読み: reading })) return;
+    checkDelimiters(report, meaning);
+    report.fourKanji(word);
+    report.hiragana('読み', reading);
+  });
+  const dummyWords = yojiImi.dummies.map((dummy) => dummy.word);
+  blankDummies('yoji', 'yojiImi', dummyWords, '問2の');
+  dummyWords.forEach((word, i) => at('yoji', `yojiImi.dummies.${i}`, `問2の${DUMMY}`).fourKanji(word));
+  box('yoji', 'yojiImi', yojiImi.items.map((item) => item.word), dummyWords, '問2の');
+
+  paper.jukujikun.forEach(({ word, reading }, i) => {
+    const report = at('jukujikun', `jukujikun.${i}`, `${i + 1}番`);
+    report.plain(word);
+    if (report.started({ 言葉: word, 読み: reading })) report.expect(KANA, '読み', reading, 'にかな以外の文字があります');
+  });
+
+  paper.onkun.forEach(({ jukugo, on, kunWord, kun }, i) => {
+    const report = at('onkun', `onkun.${i}`, kanaNumbers[i]);
+    if (!report.started({ 熟語: jukugo, 音読み: on, 訓読みの語: kunWord, 訓読み: kun })) return;
+    report.plain(jukugo, kunWord);
+    report.hiragana('音読み', on);
+    report.hiragana('訓読み', kun);
+  });
+
+  tairui.items.forEach(({ word, answer, reading }, i) => {
+    const report = at('tairui', `tairui.items.${i}`, `${i + 1}番`);
+    if (!report.started({ 問題の語: word, 答え: answer, 読み: reading })) return;
+    report.plain(word);
+    report.kanji('答え', answer);
+    report.hiragana('読み', reading);
+  });
+  dummyReadings('tairui', 'tairui', tairui.dummies);
+  box('tairui', 'tairui', tairui.items.map((item) => item.reading), tairui.dummies);
+
+  questions('koji', 'kaki');
+  checkPassages(paper, at);
+  checkCharacters(paper, fonts, at);
+  for (const overlap of checkOverlaps(paper)) {
+    const { ref } = overlap.places[0];
+    problems.push({ ref, section: sectionFor(ref), level: 'warning', message: overlap.message, overlap });
+  }
+  return problems;
+}
+
+type At = (section: Section, ref: string, who?: string) => Report;
+
+function checkDelimiters(report: Report, source: string) {
+  const exposed = parseMarkup(source).some((s) => s.kind === 'text' && EXPOSED_ANSWER.test(s.text));
+  if (exposed) report.block('の傍線のかっこが正しくありません。答えが問題文に残っています');
+}
+
+function checkQuestion(report: Report, { text, answer }: Question, style: MarkStyle) {
+  if (!report.started({ 問題文: text, 答え: answer })) return;
+  checkDelimiters(report, text);
+  const marks = parseQuestion(text, style).filter((s) => s.kind === 'mark');
+  if (text.trim() && !marks.length) report.missing('に傍線がありません。答えさせる部分を選んで、傍線を付けてください');
+  if (marks.length > 1) report.warn(`に傍線が${marks.length}か所あります。1か所だけにしてください`);
+  if (style === 'yomi') return report.hiragana('答え', answer);
+  report.kanji('答え', answer);
+  for (const mark of marks) if (!KATAKANA.test(mark.text)) report.warn(`の傍線部「${mark.text}」がカタカナではありません`);
+}
+
+function checkPassages({ passages }: Paper, at: At) {
+  const marks = passageMarks(passages);
+  passages.forEach(({ body, source }, i) => {
+    const ref = `passages.${i}`;
+    const who = `文章${String.fromCharCode(65 + i)}`;
+    const report = at('passages', ref, who);
+    checkDelimiters(report, source);
+    if (!body.trim()) return report.missing(source.trim() ? 'の本文がありません' : 'がまだ空欄です。使わないときは削除してください');
+    checkDelimiters(report, body);
+    if (!source.trim()) report.warn('に出典（作者と作品名）がありません');
+    for (const mark of marks.filter((m) => m.passage === i)) {
+      const number = mark.style === 'kaki' ? `書き取り${mark.number}` : `読み${kanaNumbers[mark.number - 1] ?? mark.number}`;
+      const question = at('passages', ref, `${who}の${number}「${mark.text}」`);
+      if (!filled(mark.answer)) question.missing('の答えがありません');
+      else if (mark.style === 'yomi') question.hiragana('答え', mark.answer);
+      else question.kanji('答え', mark.answer);
+      if (mark.style === 'kaki' && !KATAKANA.test(mark.text)) question.warn('がカタカナではありません');
+    }
+  });
+  if (!passages.some(({ body }) => body.trim())) return;
+  const count = (style: MarkStyle, name: string, wanted: number) => {
+    const found = marks.filter((m) => m.style === style).length;
+    const message = `文章題の${name}が${found}問あります（本番は${wanted}問）`;
+    if (found < wanted) at('passages', 'passages.0').missing(message);
+    if (found > wanted) at('passages', 'passages.0').warn(message);
+  };
+  count('kaki', '書き取り', COUNTS.passageKaki);
+  count('yomi', '読み', COUNTS.passageYomi);
+}
+
+function checkCharacters(paper: Paper, fonts: Fonts | undefined, at: At) {
+  const look = (section: Section, ref: string, fields: object, who = '') => {
+    const report = at(section, ref);
+    const texts: string[] = [];
+    for (const [field, value] of Object.entries(fields)) {
+      if (typeof value !== 'string') continue;
+      texts.push(value);
+      for (const issue of inspectField(value, field)) report.spelling(issue, who);
+    }
+    if (!fonts) return;
+    const chars = graphemes(texts.join(' '));
+    const lacking = new Set(chars.filter((c) => c.trim() && !fonts.resolve('mincho', c)));
+    if (lacking.size) report.block(`「${[...lacking].join('」「')}」は印刷できない文字です。ほかの字に替えてください`);
+    if (fonts.supportsVariant) {
+      const generic = new Set(chars.filter((c) => /\p{Script=Han}[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u.test(c)
+        && !lacking.has(c) && !fonts.supportsVariant!(c)));
+      if (generic.size) report.warn(`「${[...generic].join('」「')}」は指定された異体字ではなく、標準の字形で印刷されます`);
+    }
+  };
+  const { meta, goi, yojiKaki, yojiImi, tairui } = paper;
+  const list = (section: Section, path: string, entries: (object | string)[]) =>
+    entries.forEach((entry, i) => {
+      const prefix = path.startsWith('yojiKaki') ? '問1の' : path.startsWith('yojiImi') ? '問2の' : '';
+      const who = section === 'passages' ? `文章${String.fromCharCode(65 + i)}` : section === 'onkun' ? kanaNumbers[i] :
+        prefix + (path.endsWith('.dummies') ? `追加の選択肢${i + 1}` : `${i + 1}番`);
+      look(section, `${path}.${i}`, typeof entry === 'string' ? { reading: entry } : entry, who + 'の');
+    });
+  for (const [name, text] of Object.entries(meta)) look('meta', `meta.${name}`, { [name]: text });
+  list('yomi', 'yomi', paper.yomi);
+  list('kaki', 'kaki', paper.kaki);
+  list('goi', 'goi.items', goi.items);
+  list('goi', 'goi.dummies', goi.dummies);
+  list('yoji', 'yojiKaki.items', yojiKaki.items);
+  list('yoji', 'yojiKaki.dummies', yojiKaki.dummies);
+  list('yoji', 'yojiImi.items', yojiImi.items);
+  list('yoji', 'yojiImi.dummies', yojiImi.dummies);
+  list('jukujikun', 'jukujikun', paper.jukujikun);
+  list('onkun', 'onkun', paper.onkun);
+  list('tairui', 'tairui.items', tairui.items);
+  list('tairui', 'tairui.dummies', tairui.dummies);
+  list('koji', 'koji', paper.koji);
+  list('passages', 'passages', paper.passages);
+}
+
+export interface Progress {
+  done: number;
+  total: number;
+}
+
+export function progress(paper: Paper, problems = checkPaper(paper)): Record<Section, Progress> {
+  const unfinished = new Set(problems.filter((p) => p.level === 'missing').map((p) => p.ref));
+  const count = (...lists: [path: string, length: number][]): Progress => {
+    const total = lists.reduce((sum, [, length]) => sum + length, 0);
+    const open = lists.reduce((sum, [path, length]) => sum + Array.from({ length }, (_, i) => `${path}.${i}`).filter((ref) => unfinished.has(ref)).length, 0);
+    return { done: total - open, total };
+  };
+  const marks = passageMarks(paper.passages);
+  const { writing, reading } = passageCounts(marks);
+  const onkun = paper.onkun.flatMap((q) => [filled(q.jukugo) && filled(q.on), filled(q.kunWord) && filled(q.kun)]);
+  return {
+    meta: { done: unfinished.has('meta.title') ? 0 : 1, total: 1 },
+    yomi: count(['yomi', COUNTS.yomi]),
+    kaki: count(['kaki', COUNTS.kaki]),
+    goi: count(['goi.items', COUNTS.goi]),
+    yoji: count(['yojiKaki.items', COUNTS.yojiKaki], ['yojiImi.items', COUNTS.yojiImi]),
+    jukujikun: count(['jukujikun', COUNTS.jukujikun]),
+    onkun: { done: onkun.filter(Boolean).length, total: onkun.length },
+    tairui: count(['tairui.items', COUNTS.tairui]),
+    koji: count(['koji', COUNTS.koji]),
+    passages: { done: marks.filter((mark) => filled(mark.answer)).length, total: writing + reading },
+  };
+}

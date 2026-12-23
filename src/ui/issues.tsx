@@ -1,0 +1,128 @@
+import { ArrowRight, Check, ChevronRight, CircleAlert, Copy, Lightbulb, Repeat2 } from 'lucide-preact';
+import { createContext } from 'preact';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import type { Problem } from '../model/check.ts';
+import type { KanjiIssue } from '../model/kanji.ts';
+import type { Overlap, Place } from '../model/overlaps.ts';
+import { IconButton } from './controls.tsx';
+
+export type Issues = Map<string, Problem[]>;
+export type FieldRange = Pick<Place, 'field' | 'start' | 'end'>;
+export const JumpToPlace = createContext<(place: Place) => void>(() => {});
+
+export function issuesByRef(problems: Problem[]): Issues {
+  const issues: Issues = new Map();
+  for (const p of problems) {
+    if (p.level !== 'warning') continue;
+    const refs = p.overlap ? new Set(p.overlap.places.map((place) => place.ref)) : [p.ref];
+    for (const ref of refs) {
+      const list = issues.get(ref);
+      if (list) list.push(p);
+      else issues.set(ref, [p]);
+    }
+  }
+  return issues;
+}
+
+export function OverlapWarning({ issue }: { issue: Overlap }) {
+  const jump = useContext(JumpToPlace);
+  const [expanded, setExpanded] = useState(false);
+  const link = (place: Place) => (
+    <button type="button" onClick={() => jump(place)}>{place.label}<ChevronRight /></button>
+  );
+  const { places } = issue;
+  return (
+    <div class="overlap-warning" data-kind={issue.kind}>
+      {issue.kind === 'clue' ? <Lightbulb /> : <Repeat2 />}
+      <div>
+        <p>{issue.message}</p>
+        <div class="related-fields">{places.slice(0, 3).map(link)}</div>
+        {places.length > 3 && <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
+          <summary>ほか{places.length - 3}か所</summary>
+          {expanded && <div class="related-fields">{places.slice(3).map(link)}</div>}
+        </details>}
+      </div>
+    </div>
+  );
+}
+
+export function KanjiComparison({ issue: { char, standard } }: { issue: KanjiIssue }) {
+  const [copied, setCopied] = useState(false);
+  const recommended = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const codes = (word: string) => <span class="codepoints">{Array.from(word, (ch) =>
+    <small>U+{ch.codePointAt(0)!.toString(16).toUpperCase()}</small>)}</span>;
+  return (
+    <div class="compare-glyphs">
+      <b>{char}</b>{codes(char)}
+      {standard && <>
+        <ArrowRight />
+        <b ref={recommended}>{standard}</b>{codes(standard)}
+        <IconButton label={copied ? 'コピーしました' : `標準字体「${standard}」をコピー`} onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(standard);
+            setCopied(true);
+          } catch {
+            if (recommended.current) getSelection()?.selectAllChildren(recommended.current);
+          }
+        }}>{copied ? <Check class="copied" /> : <Copy />}</IconButton>
+      </>}
+    </div>
+  );
+}
+
+export function selectField(row: HTMLElement, issue: FieldRange) {
+  const field = row.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${issue.field}"]`);
+  if (!field) return false;
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(issue.start, issue.end);
+  field.scrollIntoView({ block: 'center', inline: 'nearest' });
+  if (field instanceof HTMLInputElement && field.scrollWidth > field.clientWidth) {
+    const context = document.createElement('canvas').getContext('2d');
+    if (context) {
+      context.font = getComputedStyle(field).font;
+      field.scrollLeft = context.measureText(field.value.slice(0, issue.start)).width - field.clientWidth / 2;
+    }
+  }
+  const mirror = field.closest('.marked-field')?.querySelector('.mirror');
+  const scroll = field.closest('.form-scroll');
+  if (scroll && mirror && field.clientHeight > scroll.clientHeight) {
+    const nodes = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT);
+    let offset = issue.start;
+    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+      const length = node.textContent!.length;
+      if (offset >= length) { offset -= length; continue; }
+      const range = document.createRange();
+      range.setStart(node, offset);
+      range.setEnd(node, Math.min(length, offset + 1));
+      scroll.scrollTop += range.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientHeight / 2;
+      break;
+    }
+  }
+  return true;
+}
+
+export function Warnings({ problems }: { problems?: Problem[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!problems?.length) return null;
+  const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap} /> : p.kanji ? (
+    <button type="button" class="kanji-issue" onClick={(e) => {
+      const row = e.currentTarget.closest<HTMLElement>('[data-field]');
+      if (row) selectField(row, p.kanji!);
+    }}>
+      <CircleAlert /><span>{p.message}</span><ChevronRight />
+    </button>
+  ) : <p class={p.blocksPrint ? 'error' : ''}>{p.message}</p>;
+  return (
+    <div class="field-warnings">
+      {problems.slice(0, 3).map(item)}
+      {problems.length > 3 && <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
+        <summary>ほか{problems.length - 3}件</summary>{expanded && problems.slice(3).map(item)}
+      </details>}
+    </div>
+  );
+}
