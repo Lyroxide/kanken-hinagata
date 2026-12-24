@@ -60,8 +60,8 @@ export function Guide({ close }: { close: () => void }) {
         <dl class="keys">{keys.map(([key, use]) => <><dt><kbd>{shortcut(key)}</kbd></dt><dd>{use}</dd></>)}</dl>
       </details>
       <p class="credit">サイト制作：<a href="https://x.com/lyro_kanji" target="_blank" rel="noopener">らいろしぃ</a><br />
-        準一級の見本の出典：<a href="https://note.com/umiushi_udon/n/n8f16b99da112" target="_blank" rel="noopener">
-        ウミウシうどん「第十回漢検準一級うどん模試　本試験級」</a></p>
+        準一級の見本の出典：<a href="https://note.com/umiushi_udon/n/n10d6401b8050" target="_blank" rel="noopener">
+        ウミウシうどん「第七回漢検準一級うどん模試　本試験級」</a></p>
     </Dialog>
   );
 }

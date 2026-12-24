@@ -68,7 +68,7 @@ async function checkGuide(p: Page) {
   await guide.getByText('保存・再開・別端末への引き継ぎ', { exact: true }).click();
   await guide.getByText(/バックアップや別の端末への引き継ぎ/).waitFor();
   assert.equal(await guide.getByRole('link', { name: 'らいろしぃ' }).getAttribute('href'), 'https://x.com/lyro_kanji');
-  assert.equal(await guide.getByRole('link', { name: /うどん模試/ }).getAttribute('href'), 'https://note.com/umiushi_udon/n/n8f16b99da112');
+  assert.equal(await guide.getByRole('link', { name: /うどん模試/ }).getAttribute('href'), 'https://note.com/umiushi_udon/n/n10d6401b8050');
   assert(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await p.keyboard.press('Escape');
   await guide.waitFor({ state: 'detached' });
