@@ -21,6 +21,7 @@ import { AskToConvert, ConfirmIssue, issuesByRef, JumpToPlace, selectField } fro
 import type { FieldRange } from './issues.tsx';
 import { Preview } from './preview.tsx';
 import { problemsOf, useProof } from './proof.ts';
+import { Resizer } from './resizer.tsx';
 import { Review, reviewStart, ReviewSteps } from './review.tsx';
 import type { ReviewPlace, Visit } from './review.tsx';
 import { SearchDialog } from './search.tsx';
@@ -244,6 +245,7 @@ export function App() {
           <ReviewSteps allProblems={lastProofProblems} paper={paper} place={review} visit={visit} open={check}
             close={() => setReview((place) => ({ ...place, current: null }))} />
         </Editor>
+        <Resizer />
         <Preview {...{ ...state, page, setPage, selected, jump, size, setSize, expanded, expand }} />
       </main>
       <nav class="mobile-nav" aria-label="表示切替">

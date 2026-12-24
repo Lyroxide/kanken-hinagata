@@ -113,12 +113,30 @@ h3 { font-size: 14px; font-weight: 600; }
 .row-heading, .dialog-heading { justify-content: space-between; gap: 12px; }
 
 main {
+  --sidebar: 206px;
+  --editor-default: clamp(420px, 33%, 540px);
+  --editor: clamp(382px, var(--editor-chosen, var(--editor-default)), 100% - var(--sidebar) - 440px);
+  position: relative;
   display: grid;
-  grid-template-columns: 206px clamp(420px, 33%, 540px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar) var(--editor) minmax(0, 1fr);
   grid-template-rows: 100%;
   flex: 1;
   min-height: 0;
 }
+.resizer {
+  position: absolute;
+  grid-column: -2 / -1;
+  inset: 0 auto 0 -3px;
+  z-index: 1;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.resizer::before { content: ''; position: absolute; inset: 0 auto 0 2px; width: 2px; background: var(--accent); opacity: 0; transition: opacity 100ms; }
+.resizer:hover::before, .resizer:active::before, .resizer:focus-visible::before { opacity: 1; }
+.resizer:focus-visible { outline: none; }
+@media (pointer: coarse) { .resizer { width: 20px; } }
 .sidebar { display: flex; flex-direction: column; background: #f9faf9; border-right: 1px solid var(--line); padding: 0 12px; }
 .sidebar nav { padding: 20px 0 12px; overflow: auto; scrollbar-width: thin; }
 .sidebar nav button, .check-button {
@@ -400,13 +418,13 @@ kbd { padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px; backg
   .progress { padding-top: 13px; padding-bottom: 10px; }
 }
 @media (max-width: 1300px) {
-  main { grid-template-columns: 188px 420px minmax(0, 1fr); }
+  main { --sidebar: 188px; --editor-default: 420px; }
   .sidebar { padding: 0 8px; }
   .sidebar nav button { gap: 9px; padding: 0 10px; }
   .app-header { padding: 0 18px; gap: 14px; }
 }
 @media (max-width: 1110px) {
-  main { grid-template-columns: minmax(382px, 43%) minmax(0, 1fr); }
+  main { --sidebar: 0px; --editor-default: 43%; grid-template-columns: var(--editor) minmax(0, 1fr); }
   .sidebar { display: none; }
   .menu-open .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: 235px; z-index: 8; }
   .nav-scrim { display: block; position: fixed; inset: 0; background: #131d2544; z-index: 7; }
@@ -418,6 +436,7 @@ kbd { padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px; backg
 @media (max-width: 850px) {
   :root { --header: 58px; }
   main { grid-template-columns: minmax(0, 1fr); }
+  .resizer { display: none; }
   .app-header { gap: 8px; padding: 0 14px; }
   .app-header > .divider, .brand > span, .document-title svg, .app-actions .divider, .search-button, .icon-button.open-nav { display: none; }
   .document-title { flex: 1; display: grid; gap: 1px; justify-items: start; text-align: left; font-weight: 600; }

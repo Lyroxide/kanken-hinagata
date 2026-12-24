@@ -39,12 +39,28 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
   const jumping = useRef<ReturnType<typeof setTimeout>>(undefined);
   const type = passageType(proof, size);
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
+  const hold = ({ x, y }: Point) => {
+    const frame = view.current!.getBoundingClientRect();
+    const paper = sheet.current!.getBoundingClientRect();
+    anchor.current = {
+      pageFraction: { x: (x - paper.left) / paper.width, y: (y - paper.top) / paper.height },
+      viewportPixel: { x: x - frame.left, y: y - frame.top },
+    };
+  };
   useLayoutEffect(() => {
     const viewport = view.current!;
+    let last = { width: 0, height: 0, fit: 0 };
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       const gutter = width > 600 ? 54 : 28;
-      setFit(Math.max(0, Math.min(width - gutter, (height - gutter) * ratio)));
+      const fit = Math.max(0, Math.min(width - gutter, (height - gutter) * ratio));
+      if (last.fit && fit) {
+        viewport.scrollBy((last.width - width) / 2, (last.height - height) / 2);
+        const frame = viewport.getBoundingClientRect();
+        if (fit !== last.fit && sheet.current) hold({ x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 });
+      }
+      last = { width, height, fit };
+      setFit(fit);
     });
     observer.observe(viewport);
     return () => observer.disconnect();
@@ -71,14 +87,9 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
   const zoomTo = (next: (pct: number) => number, pointer?: Point) => {
     if (!sheet.current) return;
     const frame = view.current!.getBoundingClientRect();
-    const paper = sheet.current.getBoundingClientRect();
     const target = pct <= 100 ? sheet.current.querySelector('.selected')?.getBoundingClientRect() : undefined;
     const middle = target ?? frame;
-    const { x, y } = pointer ?? { x: middle.left + middle.width / 2, y: middle.top + middle.height / 2 };
-    anchor.current = {
-      pageFraction: { x: (x - paper.left) / paper.width, y: (y - paper.top) / paper.height },
-      viewportPixel: { x: x - frame.left, y: y - frame.top },
-    };
+    hold(pointer ?? { x: middle.left + middle.width / 2, y: middle.top + middle.height / 2 });
     setPct((now) => Math.min(zoomSteps.at(-1)!, Math.max(zoomSteps[0], next(now))));
   };
   const zoomIn = () => zoomTo((now) => zoomSteps.find((step) => step > now + 0.5) ?? now);

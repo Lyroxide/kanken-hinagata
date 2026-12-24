@@ -2,6 +2,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  container-type: inline-size;
   background: #ecefef;
   --thumb: 94px;
 }
@@ -81,6 +82,7 @@
 .thumbnails button:hover .miniature { outline-color: var(--muted); }
 .thumbnails button[aria-current] { color: var(--accent); }
 .thumbnails button[aria-current] .miniature { outline: 2px solid var(--accent); outline-offset: 2px; }
+@container (max-width: 510px) { .preview-heading h2 { display: none; } }
 @media (max-width: 1300px), (max-height: 800px) {
   .preview { --thumb: 82px; }
   .thumbnails { padding-bottom: 18px; gap: 18px; }

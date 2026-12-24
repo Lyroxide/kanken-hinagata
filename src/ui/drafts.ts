@@ -6,7 +6,7 @@ import type { Level, Paper } from '../model/paper.ts';
 
 // GitHub Pages can host many apps on one origin. Keep /repo/ and /repo/index.html together.
 const directory = location.pathname.replace(/\/index\.html$/, '/');
-const prefix = `moshi-v1:${directory}:`;
+export const prefix = `moshi-v1:${directory}:`;
 const legacy = `moshi-v1:${directory}index.html:`;
 const current = prefix + 'current';
 const timestamp = (id: string) => prefix + 'updated:' + id;

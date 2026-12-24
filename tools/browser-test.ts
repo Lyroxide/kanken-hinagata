@@ -989,6 +989,59 @@ async function zooming(p: Page) {
   console.log('Zoom by wheel, double click and keys stays on the spot; the type size follows the paper size.');
 }
 
+async function resizing(p: Page) {
+  track(p);
+  await openReferenceDraft(p);
+  await ready(p);
+  const line = p.getByRole('separator', { name: '編集欄の幅' });
+  const width = (selector: string) => p.locator(selector).evaluate((el) => el.getBoundingClientRect().width);
+  const drag = async (by: number) => {
+    const box = (await line.boundingBox())!;
+    const x = box.x + box.width / 2;
+    await p.mouse.move(x, 400);
+    await p.mouse.down();
+    await p.mouse.move(x + by, 420, { steps: 8 });
+    await p.mouse.up();
+  };
+  const original = await width('.editor');
+  await drag(100);
+  const wider = await width('.editor');
+  assert(Math.abs(wider - original - 100) <= 1, `Dragging 100px moved the line ${wider - original}px`);
+  await p.reload();
+  await ready(p);
+  assert.equal(await width('.editor'), wider);
+  await line.press('ArrowLeft');
+  assert.equal(await width('.editor'), wider - 24);
+
+  await drag(2000);
+  assert.equal(await width('.preview'), 440);
+  await p.getByLabel('用紙サイズ').selectOption('A4');
+  assert(await p.locator('.preview-heading').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await screenshot(p, 'narrow-preview');
+  await drag(-2000);
+  assert.equal(await width('.editor'), 382);
+
+  const middle = () => p.evaluate(() => {
+    const view = document.querySelector('.viewport')!.getBoundingClientRect();
+    const paper = document.querySelector('.paper')!.getBoundingClientRect();
+    return (view.left + view.width / 2 - paper.left) / paper.width;
+  });
+  await p.locator('.paper').dblclick({ position: { x: 600, y: 100 } });
+  await p.waitForFunction(() => document.querySelector('.zoom-level')!.textContent === '200%');
+  const before = await middle();
+  assert(before > 0.6);
+  await drag(150);
+  assert(Math.abs(await middle() - before) < 0.01, 'Resizing slid the zoomed page');
+
+  await line.dblclick();
+  assert.equal(await width('.editor'), original);
+  await p.reload();
+  await ready(p);
+  assert.equal(await width('.editor'), original);
+  await p.close();
+  console.log('Resizing by drag and arrows, its limits, reload and reset passed.');
+}
+
 async function assertMarksDoNotMoveText(p: Page) {
   const [numbered, plain] = await p.evaluate(() => {
     const mirror = document.querySelector('.passage-body .mirror')!;
@@ -1328,6 +1381,7 @@ try {
       [recovery, { viewport: { width: 1280, height: 800 } }],
       [proofreading, desk],
       [zooming, desk],
+      [resizing, desk],
       [passageEditing, desk],
       [finding, desk],
       [dropping, desk],
