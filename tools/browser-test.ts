@@ -65,8 +65,8 @@ async function checkGuide(p: Page) {
   const button = p.getByRole('button', { name: '使い方', exact: true });
   await button.click();
   const guide = p.getByRole('dialog', { name: '使い方' });
-  await guide.getByText('保存・再開・別の端末への移動', { exact: true }).click();
-  await guide.getByText(/バックアップや端末の移動/).waitFor();
+  await guide.getByText('保存・再開・別端末への引き継ぎ', { exact: true }).click();
+  await guide.getByText(/バックアップや別の端末への引き継ぎ/).waitFor();
   assert.equal(await guide.getByRole('link', { name: 'らいろしぃ' }).getAttribute('href'), 'https://x.com/lyro_kanji');
   assert.equal(await guide.getByRole('link', { name: /うどん模試/ }).getAttribute('href'), 'https://note.com/umiushi_udon/n/n8f16b99da112');
   assert(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth));
