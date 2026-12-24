@@ -128,9 +128,8 @@ textarea.field { resize: vertical; min-height: 96px; line-height: 1.65; }
 .answer-entry { position: relative; min-width: 0; width: 100%; }
 .answer-entry .add-answer {
   position: absolute;
-  top: 50%;
-  right: 3px;
-  transform: translateY(-50%);
+  inset: 0 3px 0 auto;
+  margin-block: auto;
   width: 26px;
   height: 26px;
   visibility: hidden;
