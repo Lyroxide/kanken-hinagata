@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import type { Fonts, Item, LineItem, PathItem, RectItem, TextItem } from '../src/layout/display.ts';
+import { SEPARATE } from '../src/layout/cells.ts';
 import type { Cell, Line, TextStyle } from '../src/layout/text.ts';
 import {
   breakLines, drawLine, glyphsOf, horizontalText, instructionCells, markupCells, missingChars, setLine, splitAtPause,
@@ -19,6 +20,17 @@ const paths = (items: Item[]) => items.filter((i): i is PathItem => i.kind === '
 const charsOf = (cells: Cell[]) => cells.map((c) => c.glyphs.map((g) => g.char).join(''));
 const textOf = (line: Line) => charsOf(line.cells.map((c) => c.cell)).join('');
 const tops = (line: Line) => line.cells.map((c) => Number(c.y.toFixed(3)));
+
+test('text that skips the segmenter has one grapheme per character', () => {
+  const chars = Array.from({ length: 0x10000 }, (_, code) => String.fromCharCode(code)).filter((char) => SEPARATE.test(char));
+  expect(chars.length).toBeGreaterThan(28_000);
+  const segmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+  for (const between of ['', 'あ', '漢', 'a']) {
+    const text = chars.join(between);
+    expect(Array.from(segmenter.segment(text), ({ segment }) => segment).filter((segment) => segment.length > 1)).toEqual([]);
+  }
+  for (const joining of ['か\u3099', '葛\u{e0100}', '𠮟', 'ｶﾞ', '\r\n', '가']) expect(SEPARATE.test(joining)).toBe(false);
+});
 
 describe('textCells', () => {
   it('sets up to three half-width digits as 縦中横 and longer numbers upright', () => {

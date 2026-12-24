@@ -1209,6 +1209,30 @@ async function dropping(p: Page) {
   console.log('Dropping a file, refusing others and deleting the open draft passed.');
 }
 
+async function keptPages(p: Page) {
+  track(p);
+  await openReferenceDraft(p);
+  await ready(p);
+  const pages = () => p.locator('.miniature img').evaluateAll((images) => images.map((image) => (image as HTMLImageElement).src));
+  const edited = async (task: () => Promise<void>) => {
+    const before = await pages();
+    await task();
+    await p.locator('.viewport[aria-busy="true"]').waitFor();
+    // Also decodes every image, so a page that is kept must not have been revoked.
+    await ready(p);
+    return (await pages()).map((src, i) => src !== before[i]);
+  };
+  const row = p.locator('[data-field="yomi.0"]');
+  const { text, answer } = referencePaper.yomi[0];
+  assert.deepEqual(await edited(() => row.locator('textarea').fill('新しい' + text.replace(/［(.+?)］/, '$1'))), [true, false, false]);
+  assert.deepEqual(await edited(() => row.locator('[name=answer]').fill(answer + 'ん')), [false, false, true]);
+  assert.deepEqual(await edited(() => p.keyboard.press('Control+z')), [false, false, true]);
+  await p.locator('.thumbnails button').nth(1).click();
+  await ready(p);
+  await p.close();
+  console.log('Only the pages an edit changes are drawn again.');
+}
+
 async function importFiles(p: Page, files: string[]) {
   track(p);
   await p.goto(url);
@@ -1307,6 +1331,7 @@ try {
       [passageEditing, desk],
       [finding, desk],
       [dropping, desk],
+      [keptPages, desk],
       ...files.length ? [[(p: Page) => importFiles(p, files), desk] as [(p: Page) => Promise<void>, BrowserContextOptions]] : [],
     ];
     await Promise.all(Array.from({ length: 4 }, async () => {

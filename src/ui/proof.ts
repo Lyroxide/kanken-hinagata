@@ -5,6 +5,7 @@ import { layoutPaper } from '../layout/index.ts';
 import { checkPaper, confirmKey, sectionFor } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
 import type { Paper } from '../model/paper.ts';
+import { sameData } from '../model/sharing.ts';
 import { paperScale } from '../render/pdf.ts';
 import type { PaperSize } from '../render/pdf.ts';
 import { renderSvg } from '../render/svg.ts';
@@ -72,8 +73,19 @@ function useEditorFont(proof: Proof | null) {
   useEffect(() => () => { if (active.current) document.fonts.delete(active.current.face); }, []);
 }
 
-function problemsFor(paper: Paper, fonts: FontStore, pages: Page[]) {
+const checked = new WeakMap<Paper, { fonts?: FontStore; problems: Problem[] }>();
+
+/** One check of a paper serves both the editor and the proof. An edit always makes a new paper (see workspace.ts). */
+export function problemsOf(paper: Paper, fonts?: FontStore): Problem[] {
+  const known = checked.get(paper);
+  if (known && known.fonts === fonts) return known.problems;
   const problems = checkPaper(paper, fonts);
+  checked.set(paper, { fonts, problems });
+  return problems;
+}
+
+function problemsFor(paper: Paper, fonts: FontStore, pages: Page[]) {
+  const problems = [...problemsOf(paper, fonts)];
   const clipped = new Set(pages.flatMap((page) => page.clipped ?? []));
   for (const ref of new Set(pages.flatMap((page) => page.overflow))) {
     const problem = { level: 'warning', ref, section: sectionFor(ref) } as const;
@@ -91,6 +103,8 @@ export function useProof(paper: Paper) {
   useEditorFont(proof);
   const [error, setError] = useState('');
   const [attempt, retry] = useState(0);
+  const drawn = useRef<Pick<Proof, 'pages' | 'urls'> | null>(null);
+  const displayed = useRef<string[]>([]);
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
@@ -103,7 +117,11 @@ export function useProof(paper: Paper) {
         await fonts.ensure(pages.flatMap((page) => page.items));
         if (cancelled) return;
         const problems = problemsFor(paper, fonts, pages);
-        const urls = pages.map((page) => URL.createObjectURL(new Blob([renderSvg(page, fonts, 'g')], { type: 'image/svg+xml' })));
+        const last = drawn.current;
+        // Loading a page as an image takes the browser longer than all the rest, so pages that look the same keep theirs.
+        const urls = pages.map((page, i) => last && sameData(last.pages[i].items, page.items) ? last.urls[i]
+          : URL.createObjectURL(new Blob([renderSvg(page, fonts, 'g')], { type: 'image/svg+xml' })));
+        drawn.current = { pages, urls };
         setProof({ paper, fonts, pages, urls, problems });
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'プレビューを作成できませんでした。');
@@ -115,7 +133,12 @@ export function useProof(paper: Paper) {
       clearTimeout(timer);
     };
   }, [paper, fonts, attempt]);
-  useEffect(() => () => proof?.urls.forEach((url) => URL.revokeObjectURL(url)), [proof]);
+  useEffect(() => {
+    const urls = proof?.urls ?? [];
+    for (const url of displayed.current) if (!urls.includes(url)) URL.revokeObjectURL(url);
+    displayed.current = urls;
+  }, [proof]);
+  useEffect(() => () => displayed.current.forEach((url) => URL.revokeObjectURL(url)), []);
   return { proof, error, retry: () => retry((n) => n + 1), ready: proof?.paper === paper && !error };
 }
 

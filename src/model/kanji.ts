@@ -17,6 +17,8 @@ export const replaceKanji = (text: string, char: string, standard: string) =>
   text.replace(ideographs, (found) => found === char ? standard : found);
 
 export function standardForm(ch: string): string {
+  // Kana and nearly every kanji: nothing to normalise.
+  if (ch.length === 1 && ch >= '\u3000' && ch <= '\u9fff') return variants.get(ch) ?? ch;
   const nfc = ch.replace(/\p{Variation_Selector}/u, '').normalize('NFC');
   return variants.get(nfc) ?? nfc;
 }

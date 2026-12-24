@@ -41,17 +41,34 @@ function forEachInRuns(runs: string, visit: (code: number) => void): void {
   if (!runs) return;
   let next = 0;
   for (const run of runs.split(',')) {
-    const [gap, more = '0'] = run.split('+');
-    next += parseInt(gap, 36);
-    for (const last = next + parseInt(more, 36); next <= last; next++) visit(next);
+    next += parseInt(run, 36);
+    const more = run.indexOf('+');
+    for (const last = more < 0 ? next : next + parseInt(run.slice(more + 1), 36); next <= last; next++) visit(next);
+  }
+}
+
+/** Small numbers by code point. The packs list 145,000 characters, for which Maps take several times the room. */
+class CodeTable {
+  /** 256 code points each; 0 stands for no entry. */
+  readonly #blocks: Uint16Array[] = [];
+
+  set(code: number, value: number): void {
+    (this.#blocks[code >> 8] ??= new Uint16Array(256))[code & 255] = value + 1;
+  }
+
+  get(code: number): number | undefined {
+    const value = this.#blocks[code >> 8]?.[code & 255];
+    return value ? value - 1 : undefined;
   }
 }
 
 class Pack {
-  readonly chunkOf = new Map<number, number>();
-  readonly advances = new Map<number, number>();
   readonly #sizes: number[];
-  readonly #defaults = new Set<number>();
+  readonly #chunks = new CodeTable();
+  readonly #variantChunks = new Map<number, number>();
+  readonly #advances = new CodeTable();
+  /** By selector, as in the keys. */
+  readonly #defaults = new Map<number, CodeTable>();
   readonly #upright = new Map<number, GlyphData>();
   readonly #vertical = new Map<number, GlyphData>();
 
@@ -59,30 +76,43 @@ class Pack {
     this.#sizes = index.sizes;
     let chunk = 0;
     let room = index.sizes[0];
-    const add = (key: number) => {
+    const nextChunk = () => {
       if (room === 0) room = index.sizes[++chunk];
-      this.chunkOf.set(key, chunk);
       room--;
+      return chunk;
     };
-    forEachInRuns(index.chars, add);
-    for (const [variant] of index.variants.matchAll(/.[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu)) add(keyOf(variant));
+    forEachInRuns(index.chars, (code) => this.#chunks.set(code, nextChunk()));
+    for (const [variant] of index.variants.matchAll(/.[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu)) {
+      this.#variantChunks.set(keyOf(variant), nextChunk());
+    }
     for (const [selector, runs] of Object.entries(index.defaults ?? {})) {
-      forEachInRuns(runs, (code) => this.#defaults.add(keyOf(String.fromCodePoint(code, Number(selector)))));
+      const codes = new CodeTable();
+      forEachInRuns(runs, (code) => codes.set(code, 0));
+      this.#defaults.set(keyOf(' ' + String.fromCodePoint(Number(selector))) >> CODE_POINT_BITS, codes);
     }
     for (const [advance, runs] of Object.entries(index.advances)) {
-      forEachInRuns(runs, (code) => this.advances.set(code, Number(advance)));
+      forEachInRuns(runs, (code) => this.#advances.set(code, Number(advance)));
     }
   }
 
+  chunkOf(key: number): number | undefined {
+    return key > CODE_POINT_MASK ? this.#variantChunks.get(key) : this.#chunks.get(key);
+  }
+
+  advance(key: number): number {
+    return (key > CODE_POINT_MASK ? undefined : this.#advances.get(key)) ?? 1000;
+  }
+
   exact(key: number): boolean {
-    return this.chunkOf.has(key) || this.#defaults.has(key);
+    return this.chunkOf(key) !== undefined
+      || (key > CODE_POINT_MASK && this.#defaults.get(key >> CODE_POINT_BITS)?.get(key & CODE_POINT_MASK) !== undefined);
   }
 
   key(char: string): number | undefined {
     const key = keyOf(char);
-    if (this.chunkOf.has(key)) return key;
+    if (this.chunkOf(key) !== undefined) return key;
     const base = key & CODE_POINT_MASK;
-    return this.chunkOf.has(base) ? base : undefined;
+    return base !== key && this.chunkOf(base) !== undefined ? base : undefined;
   }
 
   glyph(key: number, vertical: boolean): GlyphData | undefined {
@@ -98,7 +128,7 @@ class Pack {
     for (let at = 2; at < 2 + count * 8; at += 8) {
       const bits = view.getUint32(at);
       const end = outlineAt + view.getUint16(at + 6);
-      if (end > data.length || this.chunkOf.get(bits & ~VERTICAL_BIT) !== chunk) throw new Error('索引と一致しません');
+      if (end > data.length || this.chunkOf(bits & ~VERTICAL_BIT) !== chunk) throw new Error('索引と一致しません');
       const glyph = { advance: view.getUint16(at + 4), outline: data.subarray(outlineAt, end) };
       outlineAt = end;
       if (bits >= VERTICAL_BIT) {
@@ -134,12 +164,11 @@ export class FontStore implements Fonts, GlyphSource {
   }
 
   async ensure(items: Iterable<Item>): Promise<void> {
-    const missing = [...this.#chunksOf(items)].filter(([path]) => !this.#loaded.has(path));
-    await Promise.all(missing.map(([, { font, chunk }]) => this.#loadChunk(font, chunk)));
+    await Promise.all(this.#missing(items).map(({ font, chunk }) => this.#loadChunk(font, chunk)));
   }
 
   ready(items: Iterable<Item>): boolean {
-    return [...this.#chunksOf(items).keys()].every((path) => this.#loaded.has(path));
+    return !this.#missing(items).length;
   }
 
   resolve(font: FontId, char: string): FontId | null {
@@ -159,7 +188,7 @@ export class FontStore implements Fonts, GlyphSource {
     const id = this.resolve(font, char);
     if (id === null) return 1;
     const pack = this.#pack(id);
-    return (pack.advances.get(pack.key(char)!) ?? 1000) / 1000;
+    return pack.advance(pack.key(char)!) / 1000;
   }
 
   glyph(font: FontId, char: string, vertical: boolean): GlyphData | undefined {
@@ -173,7 +202,7 @@ export class FontStore implements Fonts, GlyphSource {
     if (!id) return;
     const pack = this.#pack(id);
     const key = pack.key(char)!;
-    await this.#loadChunk(id, pack.chunkOf.get(key)!);
+    await this.#loadChunk(id, pack.chunkOf(key)!);
     return pack.glyph(key, false);
   }
 
@@ -183,19 +212,20 @@ export class FontStore implements Fonts, GlyphSource {
     return pack;
   }
 
-  #chunksOf(items: Iterable<Item>): Map<string, { font: FontId; chunk: number }> {
-    const chunks = new Map<string, { font: FontId; chunk: number }>();
+  #missing(items: Iterable<Item>): { font: FontId; chunk: number }[] {
+    const wanted = new Map<FontId, Set<number>>();
     for (const item of items) {
       if (item.kind !== 'text') continue;
       const pack = this.#pack(item.font);
+      let chunks = wanted.get(item.font);
+      if (!chunks) wanted.set(item.font, (chunks = new Set()));
       for (const char of item.chars) {
         const key = pack.key(char);
-        if (key === undefined) continue;
-        const chunk = pack.chunkOf.get(key)!;
-        chunks.set(chunkPath(item.font, chunk), { font: item.font, chunk });
+        if (key !== undefined) chunks.add(pack.chunkOf(key)!);
       }
     }
-    return chunks;
+    return [...wanted].flatMap(([font, chunks]) =>
+      [...chunks].filter((chunk) => !this.#loaded.has(chunkPath(font, chunk))).map((chunk) => ({ font, chunk })));
   }
 
   #loadChunk(font: FontId, chunk: number): Promise<void> {

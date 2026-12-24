@@ -57,24 +57,32 @@ const DETACHED_VOICING = /[\u3041-\u30ff][\u3099\u309a]/g;
 const INVISIBLE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/g;
 const TOKEN = /([0-9A-Za-zÀ-ÖØ-öø-ɏ]+(?:[.,:'’&/+-][0-9A-Za-zÀ-ÖØ-öø-ɏ]+)*)|([—―─]+)|([…‥]+)|([\t \u00a0\u2000-\u200a\u202f])|(\u3000)|([^0-9A-Za-zÀ-ÖØ-öø-ɏ—―─…‥\t \u00a0\u2000-\u200a\u202f\u3000]+)/g;
 
-const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+const segmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+// Japanese characters that never join their neighbours: no combining marks, selectors, surrogates or half-width kana.
+const JAPANESE = '\\u3001-\\u3029\\u3030-\\u3098\\u309b-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uff01-\\uff60';
+const PLAIN = new RegExp(`^[${JAPANESE}]*$`);
+export const SEPARATE = new RegExp(`^[ -~\\u2010-\\u2027\\u3000${JAPANESE}]*$`);
 
-const toFullWidth = (c: string) => (c === '~' ? '〜' : /^[!-~]$/.test(c) ? String.fromCharCode(c.charCodeAt(0) + 0xfee0) : c);
+/** The segmenter is exact but slow, and nearly all text can do without it. */
+const graphemes = (text: string): string[] =>
+  SEPARATE.test(text) ? text.split('') : Array.from(segmenter.segment(text), ({ segment }) => segment);
+
+const toFullWidth = (c: string) => (c === '~' ? '〜' : c.length === 1 && c >= '!' && c <= '~' ? String.fromCharCode(c.charCodeAt(0) + 0xfee0) : c);
 
 export function glyphsOf(text: string, font: FontId, fonts: Fonts): Glyph[] {
-  return Array.from(graphemes.segment(text), ({ segment }) => glyphOf(segment, font, fonts));
+  return graphemes(text).map((grapheme) => glyphOf(grapheme, font, fonts));
 }
 
 function glyphOf(char: string, font: FontId, fonts: Fonts): Glyph {
+  const found = fonts.resolve(font, char);
+  if (found) return { char, font: found, advance: fonts.advance(found, char) };
   const withoutSelector = char.replace(/[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]+$/u, '');
-  for (const candidate of new Set([char, withoutSelector])) {
-    const found = fonts.resolve(font, candidate);
-    if (found) return { char: candidate, font: found, advance: fonts.advance(found, candidate) };
-  }
+  if (withoutSelector !== char) return glyphOf(withoutSelector, font, fonts);
   return { char: '〓', font: fonts.resolve(font, '〓') ?? font, advance: 1, missing: char };
 }
 
 export function textCells(text: string, style: TextStyle, fonts: Fonts): Cell[] {
+  if (PLAIN.test(text)) return text.split('').map((char) => characterCell(char, style, fonts));
   const clean = text
     .replace(INVISIBLE, '')
     .replace(HALF_WIDTH_KANA, (s) => s.normalize('NFKC'))
@@ -86,7 +94,7 @@ export function textCells(text: string, style: TextStyle, fonts: Fonts): Cell[] 
     if (leader) return [plainCell('upright', glyphsOf(leader, style.font, fonts), style, leader.length)];
     if (space) return [spaceCell(WORD_SPACE * style.size, style)];
     if (wideSpace) return [spaceCell(style.size, style)];
-    return Array.from(graphemes.segment(other), ({ segment }) => characterCell(segment, style, fonts));
+    return graphemes(other).map((grapheme) => characterCell(grapheme, style, fonts));
   });
 }
 
@@ -98,7 +106,7 @@ function wordCells(word: string, style: TextStyle, fonts: Fonts): Cell[] {
 }
 
 function characterCell(grapheme: string, style: TextStyle, fonts: Fonts): Cell {
-  const voicing = /^.([\u3099\u309a])$/su.exec(grapheme)?.[1];
+  const voicing = grapheme.length > 1 ? /^.([\u3099\u309a])$/su.exec(grapheme)?.[1] : undefined;
   const char = toFullWidth(voicing ? grapheme.slice(0, -1) : grapheme);
   const cell = plainCell('upright', [glyphOf(char, style.font, fonts)], style, 1);
   if (voicing) cell.voicing = glyphOf(voicing === '\u3099' ? '゛' : '゜', style.font, fonts);

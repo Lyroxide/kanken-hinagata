@@ -4,11 +4,12 @@ import {
 } from 'lucide-preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedRefs } from '../model/changes.ts';
-import { checkPaper, progress, sectionFor } from '../model/check.ts';
+import { progress, sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
 import { setConfirmed, unconfirmed } from '../model/confirm.ts';
 import { levelName, levelOf } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
+import { sameData } from '../model/sharing.ts';
 import { convertVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
 import type { PaperSize } from '../render/pdf.ts';
@@ -19,7 +20,7 @@ import { Guide } from './guide.tsx';
 import { AskToConvert, ConfirmIssue, issuesByRef, JumpToPlace, selectField } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
 import { Preview } from './preview.tsx';
-import { useProof } from './proof.ts';
+import { problemsOf, useProof } from './proof.ts';
 import { Review, reviewStart, ReviewSteps } from './review.tsx';
 import type { ReviewPlace, Visit } from './review.tsx';
 import { SearchDialog } from './search.tsx';
@@ -31,8 +32,7 @@ import { useWorkspace } from './workspace.ts';
 type Modal = 'check' | 'export' | 'guide' | 'search' | { title: string; messages: string[] } | { asked?: Variant };
 
 function sameContent(a: Paper, b: Paper) {
-  const content = (paper: Paper) => JSON.stringify({ ...paper, confirmed: undefined });
-  return a === b || content(a) === content(b);
+  return a === b || sameData({ ...a, confirmed: undefined }, { ...b, confirmed: undefined });
 }
 
 export function App() {
@@ -50,7 +50,7 @@ export function App() {
   const [review, setReview] = useState<ReviewPlace>(reviewStart);
   const [toast, setToast] = useState<{ message: string } | null>(null);
   const query = useRef('');
-  const allProblems = useMemo(() => state.proof && sameContent(state.proof.paper, paper) ? state.proof.problems : checkPaper(paper),
+  const allProblems = useMemo(() => state.proof && sameContent(state.proof.paper, paper) ? state.proof.problems : problemsOf(paper, state.proof?.fonts),
     [state.proof, paper]);
   const lastProofProblems = state.proof?.problems ?? allProblems;
   const problems = useMemo(() => unconfirmed(paper, allProblems), [paper, allProblems]);

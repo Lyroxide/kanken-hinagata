@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { samplePaper } from '../data/sample.ts';
 import { emptyPaper, levelOf } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
+import { shareUnchanged } from '../model/sharing.ts';
 import { initialDraft, listDrafts, newDraft, pristineOldSample, readDraft, remember, removeDraft, saveDraft } from './drafts.ts';
 import type { Draft, DraftInfo } from './drafts.ts';
 import type { Change } from './sections.ts';
@@ -75,9 +76,10 @@ export function useWorkspace() {
   const change: Change = (edit, field) => {
     const now = Date.now();
     set((s) => {
-      const next = structuredClone(s.paper);
-      edit(next);
-      if (JSON.stringify(next) === JSON.stringify(s.paper)) return s;
+      const copy = structuredClone(s.paper);
+      edit(copy);
+      const next = shareUnchanged(s.paper, copy);
+      if (next === s.paper) return s;
       const grouped = field && s.field === field && now - s.time < 800;
       return {
         opened: s.opened, paper: next, field, time: now, future: [],

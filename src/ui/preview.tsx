@@ -169,7 +169,7 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
             <div ref={sheet} class={`paper${pct > 100 ? ' magnified' : ''}`} style={{ width: `${width}px` }}>
               {proof ? <>
                 <img src={proof.urls[page]} alt={names[page]} draggable={false} />
-                {proof.pages[page].items.map((item) => item.kind === 'hit' &&
+                {proof.pages[page].items.filter((item) => item.kind === 'hit').map((item) =>
                   <span data-hit={item.ref} data-answer={item.answer} class={`hotspot${selected?.ref === item.ref &&
                     (page !== 2 || selected.answer === undefined || item.answer === selected.answer) ? ' selected' : ''}`} style={{
                     left: `${item.x * 100 / PAGE_WIDTH}%`, top: `${item.y * 100 / PAGE_HEIGHT}%`,
