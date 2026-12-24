@@ -4,11 +4,14 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { Problem } from '../model/check.ts';
 import type { KanjiIssue } from '../model/kanji.ts';
 import type { Overlap, Place } from '../model/overlaps.ts';
+import { isVariant } from '../model/variants.ts';
+import type { Variant } from '../model/variants.ts';
 import { IconButton } from './controls.tsx';
 
 export type Issues = Map<string, Problem[]>;
 export type FieldRange = Pick<Place, 'field' | 'start' | 'end'>;
 export const JumpToPlace = createContext<(place: Place) => void>(() => {});
+export const AskToConvert = createContext<(variant: Variant) => void>(() => {});
 
 export function issuesByRef(problems: Problem[]): Issues {
   const issues: Issues = new Map();
@@ -108,14 +111,19 @@ export function selectField(row: HTMLElement, issue: FieldRange) {
 
 export function Warnings({ problems }: { problems?: Problem[] }) {
   const [expanded, setExpanded] = useState(false);
+  const convert = useContext(AskToConvert);
   if (!problems?.length) return null;
   const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap} /> : p.kanji ? (
-    <button type="button" class="kanji-issue" onClick={(e) => {
-      const row = e.currentTarget.closest<HTMLElement>('[data-field]');
-      if (row) selectField(row, p.kanji!);
-    }}>
-      <CircleAlert /><span>{p.message}</span><ChevronRight />
-    </button>
+    <div class="kanji-warning">
+      <button type="button" class="kanji-issue" onClick={(e) => {
+        const row = e.currentTarget.closest<HTMLElement>('[data-field]');
+        if (row) selectField(row, p.kanji!);
+      }}>
+        <CircleAlert /><span>{p.message}</span>{!isVariant(p) && <ChevronRight />}
+      </button>
+      {isVariant(p) && <button type="button" class="text-tool" aria-label={`「${p.kanji.char}」を標準字体に変換`}
+        onClick={() => convert(p)}><span class="label">変換</span></button>}
+    </div>
   ) : <p class={p.blocksPrint ? 'error' : ''}>{p.message}</p>;
   return (
     <div class="field-warnings">

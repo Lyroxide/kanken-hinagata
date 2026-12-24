@@ -65,6 +65,9 @@ export function parseQuestion(source: string, style: MarkStyle): Segment[] {
   });
 }
 
+export type SentenceWithBlank = string;
+export const BLANK = /[（(][\s0-9０-９]*[）)]/g;
+
 export function alternatives(answer: string): string[] {
   return answer.split(/[／/]/).map((s) => s.trim()).filter(Boolean);
 }

@@ -94,7 +94,7 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
           if (hit && !drag.current?.moved && ready) jump(hit, answer === undefined ? undefined : Number(answer));
         }}>
         {error ? <div class="loading error">
-          <p>{error}</p><button class="button" onClick={retry}><RefreshCw />再読み込み</button>
+          <p>{error}</p><button class="button" onClick={retry}><RefreshCw /><span class="label">再読み込み</span></button>
         </div> : (
           <div class="page-center" style={{ minWidth: `${width}px`, minHeight: `${width / ratio}px` }}>
             <div class={`paper${pct > 100 ? ' magnified' : ''}`} style={{ width: `${width}px` }}>

@@ -45,8 +45,8 @@ export function Confirm({ title, children, action, cancel, accept }: {
     <Dialog title={title} onClose={cancel}>
       <div class="dialog-body">{children}</div>
       <footer class="dialog-footer">
-        <button class="button" onClick={cancel}>キャンセル</button>
-        <button class="button primary" onClick={accept}>{action}</button>
+        <button class="button" onClick={cancel}><span class="label">キャンセル</span></button>
+        <button class="button primary" onClick={accept}><span class="label">{action}</span></button>
       </footer>
     </Dialog>
   );

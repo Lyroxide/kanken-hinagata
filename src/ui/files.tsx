@@ -4,10 +4,10 @@ import {
   FileText, FolderOpen, LoaderCircle, NotebookText, ShieldCheck, Trash2, Upload,
 } from 'lucide-preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { samplePaper } from '../data/sample.ts';
+import { samples } from '../data/samples.ts';
 import { parseFile, pdfName, saveName, serialize } from '../model/file.ts';
-import { emptyPaper } from '../model/paper.ts';
-import type { Paper } from '../model/paper.ts';
+import { defaultTitle, emptyPaper, levelNames, levelOf } from '../model/paper.ts';
+import type { Level, Paper } from '../model/paper.ts';
 import { paperScale, renderPdf } from '../render/pdf.ts';
 import type { PaperSize } from '../render/pdf.ts';
 import { Confirm, Dialog, download, IconButton, Segments } from './controls.tsx';
@@ -33,6 +33,7 @@ export function Files({ workspace, loaded, report }: FilesProps) {
   const canLeave = useRef(saved);
   canLeave.current = saved;
   const [visible, setVisible] = useState(false);
+  const [level, setLevel] = useState<Level>(levelOf(paper));
   const [deleting, setDeleting] = useState<DraftInfo | null>(null);
   const [protectedStorage, protect] = useState<boolean | null>(null);
   const [requesting, setRequesting] = useState(false);
@@ -106,21 +107,26 @@ export function Files({ workspace, loaded, report }: FilesProps) {
           e.currentTarget.value = '';
           if (file) void readFile(file);
         }} />
-      <button class="button files-button" aria-label="ファイル" aria-expanded={visible} onClick={() => setVisible(!visible)}>
-        <FolderOpen /><span>ファイル</span><ChevronDown />
+      <button class="button files-button" aria-label="ファイル" aria-expanded={visible} onClick={() => {
+        setLevel(levelOf(paper));
+        setVisible(!visible);
+      }}>
+        <FolderOpen /><span class="label">ファイル</span><ChevronDown />
       </button>
       {visible && <div class="file-menu">
-        <button onClick={() => add(emptyPaper())}><FilePlus2 />新規作成</button>
-        <button onClick={() => { setVisible(false); input.current?.click(); }}><Upload />ファイルを開く<small>JSON / MD</small></button>
-        <button onClick={() => { setVisible(false); saveFile(paper); }}><FileDown />編集データを保存<small>JSON</small></button>
+        <div class="file-level">新しい模試の級<Segments label="新しい模試の級" options={[['1', levelNames[1]], ['jun1', levelNames.jun1]]}
+          value={level} onChange={setLevel} /></div>
+        <button onClick={() => add(emptyPaper(level))}><FilePlus2 /><span class="label">新規作成</span></button>
+        <button onClick={() => add(samples[level])}><NotebookText /><span class="label">見本から作成</span></button>
+        <button onClick={() => { setVisible(false); input.current?.click(); }}><Upload /><span class="label">ファイルを開く</span><small>JSON / MD</small></button>
+        <button onClick={() => { setVisible(false); saveFile(paper); }}><FileDown /><span class="label">編集データを保存</span><small>JSON</small></button>
         <button onClick={() => add({ ...paper, meta: { ...paper.meta, title: (paper.meta.title || '無題の模試') + '（複製）' } })}>
-          <Copy />この模試を複製
+          <Copy /><span class="label">この模試を複製</span>
         </button>
-        <button onClick={() => add(samplePaper)}><NotebookText />見本から作成</button>
         {protectedStorage !== null && <button class="protect" disabled={requesting || protectedStorage}
           title="ブラウザによるサイトデータの自動削除を防ぐ設定です。手動の削除は防げません。"
           onClick={() => void requestProtection()}>
-          <ShieldCheck />{protectedStorage ? '保存領域を保護済み' : '保存領域を保護'}
+          <ShieldCheck /><span class="label">{protectedStorage ? '保存領域を保護済み' : '保存領域を保護'}</span>
         </button>}
         {drafts.length > 0 && <>
           <h3>このブラウザの模試</h3>
@@ -132,6 +138,7 @@ export function Files({ workspace, loaded, report }: FilesProps) {
                     loaded(open(draft.id));
                   } catch { report('読み込みエラー', ['保存した模試を開けませんでした。']); }
                 })}>{draft.id === id ? <Check /> : <FileText />}<span>{draft.title}</span>
+                  {draft.level === 'jun1' && <small>{levelNames.jun1}</small>}
                   {draft.updated > 0 && <small>{modified.format(draft.updated)}</small>}
                 </button>
                 {draft.id !== id && <IconButton label="模試を削除" onClick={() => { setDeleting(draft); setVisible(false); }}><Trash2 /></IconButton>}
@@ -178,7 +185,7 @@ export function ExportDialog({ size, setSize, proof, error, retry, ready, close,
     try {
       const { paper, fonts, pages } = proof;
       const { title, author } = paper.meta;
-      const base = title || '漢検一級模試';
+      const base = title || defaultTitle(paper);
       const pdf = (kind: 'questions' | 'answers') => renderPdf(kind === 'questions' ? pages.slice(0, 2) : [pages[2]], fonts, {
         paper: size, title: base + (kind === 'questions' ? '　試験問題' : '　標準解答'), author,
       });
@@ -205,7 +212,7 @@ export function ExportDialog({ size, setSize, proof, error, retry, ready, close,
           文章題の本文が小さくなります（{size}で約{points.toFixed(1)} pt）。
           {size === 'A4' && body ? `B4では約${body.toFixed(1)} ptです。` : '印刷前に文章の長さをご確認ください。'}
         </p>}
-        {error && <div class="error">{error}<button class="button" onClick={retry}>再読み込み</button></div>}
+        {error && <div class="error">{error}<button class="button" onClick={retry}><span class="label">再読み込み</span></button></div>}
         {ready && proof && proof.problems.length > 0 &&
           <button class="review-message" onClick={check}>
             <CircleAlert /><span>{blocked ? '印刷できない項目を確認してください' : <>
@@ -226,7 +233,7 @@ export function ExportDialog({ size, setSize, proof, error, retry, ready, close,
         </div>
         {failed && <p class="error">{failed}</p>}
         <button class="button primary" disabled={disabled} onClick={() => void exportFile('both')}>
-          <Archive />まとめてダウンロード（ZIP）
+          <Archive /><span class="label">まとめてダウンロード（ZIP）</span>
         </button>
       </div>
     </Dialog>

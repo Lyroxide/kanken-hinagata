@@ -180,8 +180,11 @@ test('the answer sheet has a cell for every question, with its alternatives', ()
   paper.onkun[1] = { jukugo: '清流', on: 'せいりゅう', kunWord: '清い', kun: 'きよ' };
   paper.passages = [{ body: '【カゼ｜風／颪】と［雨｜あめ］', source: '' }];
   const sheet = answerSheet(paper);
-  expect(Object.fromEntries(Object.entries(sheet).map(([name, answers]) => [name, answers.length]))).toEqual({
+  const { goji, ...grids } = sheet;
+  expect(goji).toEqual({ wrong: [], right: [] });
+  expect(Object.fromEntries(Object.entries(grids).map(([name, answers]) => [name, answers.length]))).toEqual({
     yomi: 30, kaki: 20, goi: 5, yojiKaki: 10, yojiImi: 5, jukujikun: 10, onkun: 10, tairui: 10, koji: 10, passageKaki: 1, passageYomi: 1,
+    hyogai: 0, kyotsu: 0,
   });
   expect(sheet.yomi[29]).toEqual(['おもむろ', 'しずか']);
   expect(sheet.yomi[0]).toEqual([]);

@@ -1,6 +1,7 @@
 import { samplePaper } from '../data/sample.ts';
 import { parseFile } from '../model/file.ts';
-import type { Paper } from '../model/paper.ts';
+import { levelOf } from '../model/paper.ts';
+import type { Level, Paper } from '../model/paper.ts';
 
 // GitHub Pages can host many apps on one origin. Keep /repo/ and /repo/index.html together.
 const directory = location.pathname.replace(/\/index\.html$/, '/');
@@ -21,6 +22,7 @@ export interface Draft {
 export interface DraftInfo {
   id: string;
   title: string;
+  level: Level;
   raw: string;
   updated: number;
 }
@@ -61,7 +63,7 @@ export function listDrafts(): DraftInfo[] {
         const draft = readDraft(id);
         if (draft?.raw && draft.key === name) {
           const updated = new Date(Number(localStorage.getItem(timestamp(id)))).getTime() || 0;
-          items.push({ id, title: draft.paper.meta.title || '無題の模試', raw: draft.raw, updated });
+          items.push({ id, title: draft.paper.meta.title || '無題の模試', level: levelOf(draft.paper), raw: draft.raw, updated });
         }
       } catch {}
     }

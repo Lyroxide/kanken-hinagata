@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sampleJun1Paper } from '../src/data/sample-jun1.ts';
 import { samplePaper } from '../src/data/sample.ts';
 import { openFonts } from '../src/fonts/node.ts';
 import { PAGE_HEIGHT, PAGE_WIDTH } from '../src/layout/display.ts';
@@ -126,6 +127,11 @@ try {
     rare.goi.items[2].meaning = '〔大／おお〕〔志／こころざし〕〔有／あ〕る者のこと。';
     rare.passages[0].source = '〔髙／たか〕橋「文字」';
     await test(rare);
+    await test(sampleJun1Paper);
+    const jun1 = structuredClone(sampleJun1Paper);
+    jun1.kaki[0].answer = '尋（訊）／葛\u{e0100}';
+    jun1.goji![0] = { text: '〔髙／たか〕い𣵺と國の文。', wrong: '國', right: '国／𣵺' };
+    await test(jun1);
   }
   console.log(checked, 'papers, B4 and A4, 2 + 1 pages; embedded TrueType, Unicode, no images;',
     inked, 'glyph checks at 300/600 dpi.');

@@ -149,7 +149,7 @@ describe('PDF', () => {
     const field = (name: string) => fromUtf16(new RegExp(`/${name} <FEFF(\\w+)>`).exec(information)![1]);
     expect(field('Title')).toBe(options.title);
     expect(field('Author')).toBe(options.author);
-    expect(field('Producer')).toBe('漢検一級模試メーカー');
+    expect(field('Producer')).toBe('漢検模試メーカー');
     expect(information).toContain('/CreationDate (D:20260401093000Z)');
     expect(renderPdf([page], fonts, options)).toEqual(renderPdf([page], fonts, options));
     expect(open([page], fonts, { author: '' }).information).not.toContain('/Author');

@@ -1,8 +1,8 @@
 import { graphemes, yojiHalf } from './choices.ts';
-import { setMarkAnswer, splitInlineAnswer } from './edit.ts';
+import { setMarkAnswer, splitInlineAnswer, splitInlineCorrection } from './edit.ts';
 import { alternatives, parseMarkup } from './markup.ts';
-import { COUNTS, emptyPaper } from './paper.ts';
-import type { Paper, Passage, Question } from './paper.ts';
+import { COUNTS, emptyPaper, isJun1, levelNames } from './paper.ts';
+import type { Level, Paper, Passage, Question } from './paper.ts';
 
 export interface Imported {
   paper: Paper;
@@ -12,16 +12,27 @@ export interface Imported {
 export const MAX_PASSAGES = 6;
 
 const PASSAGES = '文章題';
-const SECTIONS = ['音読み', '訓読み', '書き取り', '語選択', '四字熟語', '四字熟語の意味', '熟字訓', '音訓', '対義語', '類義語', '故事成語'] as const;
-type SectionName = (typeof SECTIONS)[number];
+type SectionName = '音読み' | '訓読み' | '書き取り' | '語選択' | '四字熟語' | '四字熟語の意味' | '熟字訓' | '音訓' | '対義語' | '類義語' | '故事成語'
+  | '表外の読み' | '共通の漢字' | '誤字訂正';
+const SECTIONS: Record<Level, SectionName[]> = {
+  1: ['音読み', '訓読み', '書き取り', '語選択', '四字熟語', '四字熟語の意味', '熟字訓', '音訓', '対義語', '類義語', '故事成語'],
+  jun1: ['音読み', '訓読み', '表外の読み', '音訓', '共通の漢字', '書き取り', '誤字訂正', '四字熟語', '四字熟語の意味', '対義語', '類義語', '故事成語'],
+};
+const ONLY_JUN1 = SECTIONS.jun1.filter((name) => !SECTIONS[1].includes(name));
+const SENTENCES: SectionName[] = ['音読み', '訓読み', '書き取り', '故事成語', '表外の読み', '誤字訂正'];
 const ALIASES: Record<string, SectionName> = {
   '熟字訓・当て字': '熟字訓',
   '当て字・熟字訓': '熟字訓',
   '故事・成語・諺': '故事成語',
+  '表外読み': '表外の読み',
+  '共通漢字': '共通の漢字',
 };
 
 const toSection = (heading: string): SectionName | undefined =>
-  SECTIONS.find((name) => name === heading) ?? ALIASES[heading];
+  [...SECTIONS[1], ...ONLY_JUN1].find((name) => name === heading) ?? ALIASES[heading];
+
+const documentLevel = ({ title, sections }: Document): Level =>
+  /準\s*[一1１]\s*級/.test(title) || ONLY_JUN1.some((name) => sections.has(name)) ? 'jun1' : '1';
 
 /** Dictionary files also use headings like 訓読み. Require a question, not just the heading. */
 export function isMarkdownPaper(text: string): boolean {
@@ -31,7 +42,7 @@ export function isMarkdownPaper(text: string): boolean {
     if (!doc.passagesOnly || (title && parseMarkup(lines.join('\n')).some((s) => s.kind === 'mark' && s.answer))) return true;
   }
   for (const [section, lines] of doc.sections) {
-    const sentence = ['音読み', '訓読み', '書き取り', '故事成語'].includes(section);
+    const sentence = SENTENCES.includes(section);
     if (lines.some((line) => !line.startsWith('|') &&
       (sentence ? parseMarkup(line).some((s) => s.kind === 'mark') : takeWord(line)))) return true;
   }
@@ -39,9 +50,10 @@ export function isMarkdownPaper(text: string): boolean {
 }
 
 export function importMarkdown(text: string): Imported {
-  const paper = emptyPaper();
   const notices: string[] = [];
   const doc = readDocument(text, notices);
+  const level = documentLevel(doc);
+  const paper = emptyPaper(level);
   const unsure: string[] = [];
 
   const clean = (answer: string, where: string): string => {
@@ -79,12 +91,25 @@ export function importMarkdown(text: string): Imported {
   fill('音読み', paper.yomi, 0, 20, sentence);
   fill('訓読み', paper.yomi, 20, 10, sentence);
 
-  const kokujiFrom = 18;
   const writing = doc.sections.get('書き取り')?.length ?? 0;
-  fill('書き取り', paper.kaki, 0, writing > kokujiFrom ? COUNTS.kaki : kokujiFrom, sentence);
-  if (writing && writing <= kokujiFrom) notices.push('書き取りの19と20（国字）は元のデータに含まれないため、空欄です。');
+  const kokujiFrom = 18;
+  const withoutKokuji = level === '1' && writing <= kokujiFrom;
+  fill('書き取り', paper.kaki, 0, withoutKokuji ? kokujiFrom : COUNTS.kaki, sentence);
+  if (writing && withoutKokuji) notices.push('書き取りの19と20（国字）は元のデータに含まれないため、空欄です。');
 
-  fill('語選択', paper.goi.items, 0, COUNTS.goi, (line, _, where) => {
+  if (isJun1(paper)) {
+    fill('表外の読み', paper.hyogai, 0, COUNTS.hyogai, sentence);
+    fill('共通の漢字', paper.kyotsu.items, 0, COUNTS.kyotsu, (line, _, where) => {
+      const entry = takeWord(line);
+      const [first, second, ...more] = entry ? afterColon(entry.rest).split('／').map((part) => part.trim()) : [];
+      if (!entry || !first || !second || more.length) return null;
+      return { first, second, answer: clean(entry.word, where), reading: clean(entry.reading, where) };
+    });
+    fill('誤字訂正', paper.goji, 0, COUNTS.goji, (line, _, where) => {
+      const { text, wrong, right } = splitInlineCorrection({ text: line.split('→')[0].trim(), wrong: '', right: '' });
+      return wrong ? { text, wrong, right: clean(right, where) } : null;
+    });
+  } else fill('語選択', paper.goi.items, 0, COUNTS.goi, (line, _, where) => {
     const entry = takeWord(line);
     return entry && { meaning: afterColon(entry.rest), answer: clean(entry.word, where), reading: clean(entry.reading, where) };
   });
@@ -105,11 +130,12 @@ export function importMarkdown(text: string): Imported {
   if (doc.sections.has('四字熟語の意味')) {
     notices.push('四字熟語の問2は、どちらの二字の読みを問うのかが元のデータにないため、すべて後ろの二字にしました。');
   }
-  if (doc.sections.has('語選択') || doc.sections.has('四字熟語の意味')) {
-    notices.push('語選択と四字熟語の問2の、答えにならない選択肢（ダミー）は元のデータにないため、空欄です。');
+  const boxed = level === '1' ? '語選択' : '共通の漢字';
+  if (doc.sections.has(boxed) || doc.sections.has('四字熟語の意味')) {
+    notices.push(boxed + 'と四字熟語の問2の、答えにならない選択肢（ダミー）は元のデータにないため、空欄です。');
   }
 
-  fill('熟字訓', paper.jukujikun, 0, COUNTS.jukujikun, (line, _, where) => {
+  if (level === '1') fill('熟字訓', paper.jukujikun, 0, COUNTS.jukujikun, (line, _, where) => {
     const entry = takeWord(line);
     return entry && { word: clean(entry.word, where), reading: clean(entry.reading, where) };
   });
@@ -154,7 +180,9 @@ export function importMarkdown(text: string): Imported {
   });
   if (passages.length) paper.passages = passages.slice(0, MAX_PASSAGES);
 
-  const missing = [...SECTIONS.filter((name) => !doc.sections.has(name)), ...(passages.length ? [] : [PASSAGES])];
+  const foreign = [...doc.sections.keys()].filter((name) => !SECTIONS[level].includes(name));
+  if (foreign.length) notices.push(`${levelNames[level]}にない大問は取り込めないので飛ばしました：${foreign.join('、')}`);
+  const missing = [...SECTIONS[level].filter((name) => !doc.sections.has(name)), ...(passages.length ? [] : [PASSAGES])];
   if (missing.length) notices.push(`元のデータにない大問は空欄です：${missing.join('、')}`);
   if (unsure.length) notices.push(`元のデータで答えに「？」が付いていました。確かめてください：${[...new Set(unsure)].join('、')}`);
   return { paper, notices };

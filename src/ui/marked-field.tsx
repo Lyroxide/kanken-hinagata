@@ -1,17 +1,22 @@
 import { Languages, Underline, Waves } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { editInline, inlineText, markText, rubyText } from '../model/inline.ts';
 import type { Range } from '../model/inline.ts';
-import { characterIssues } from '../model/kanji.ts';
+import { partIssues } from '../model/kanji.ts';
+import type { CharacterIssue } from '../model/kanji.ts';
 import { parseMarkup, parseQuestion } from '../model/markup.ts';
 import type { MarkStyle } from '../model/markup.ts';
 import { Dialog } from './controls.tsx';
+import { PaperLevel } from './sections.ts';
 
 type Mode = MarkStyle | 'ruby';
 
+type ProseName = 'source' | 'meaning' | 'first' | 'second' | 'text';
+const NEXT: Partial<Record<ProseName, string>> = { source: 'body', first: 'second' };
+
 interface Props {
-  name?: 'source' | 'meaning';
+  name?: ProseName;
   source: string;
   label: string;
   style?: MarkStyle;
@@ -22,12 +27,11 @@ interface Props {
 
 const captions = { ruby: 'ふりがな', kaki: '書き取り', yomi: '読み' };
 
-export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange'> & { name: 'source' | 'meaning' }) {
+export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange'> & { name: ProseName }) {
   return <div class="prose-field"><span>{props.label}</span><MarkedField {...props} /></div>;
 }
 
-function highlighted(text: string, hasRuby: boolean) {
-  const issues = characterIssues(text, hasRuby);
+function highlighted(text: string, issues: CharacterIssue[]) {
   if (!issues.length) return text;
   const pieces: ComponentChildren[] = [];
   let first = 0;
@@ -52,6 +56,8 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   }, [source, picker]);
   const parts = style ? parseQuestion(source, style) : parseMarkup(source);
   const passage = !style && !name;
+  const jun1 = useContext(PaperLevel) === 'jun1';
+  const issues = partIssues(parts, jun1);
   const value = parts.map((part) => part.text).join('');
   const edit = (el: HTMLTextAreaElement) => {
     const raw = editInline(source, el.value, el.selectionEnd);
@@ -87,15 +93,15 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
       title={mode === 'ruby' ? '選択した文字にふりがなを付ける' : style === 'kaki'
         ? '傍線部を指定（カタカナが1か所なら自動）' : '選択した文字の傍線を付け外し'}
       onMouseDown={(e) => e.preventDefault()} onClick={() => format(mode)}>
-      {icon}{name}
+      {icon}<span class="label">{name}</span>
     </button>
   );
   return (
     <>
       <div class={`marked-field${passage ? ' passage-text' : ''}${composition === null ? '' : ' composing'}`}>
         <div class="mirror" aria-hidden="true">
-          {composition ?? parts.map((part) => {
-            const contents = highlighted(part.text, part.kind === 'ruby' && !!part.ruby.trim());
+          {composition ?? parts.map((part, i) => {
+            const contents = highlighted(part.text, issues[i]);
             if (part.kind === 'text') return contents;
             if (part.kind === 'ruby') return <span class="ruby">{contents}</span>;
             return <span class={style ? 'mark' : `mark ${part.style}`}>{contents}</span>;
@@ -120,7 +126,7 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
             if (e.isComposing || e.keyCode === 229 || composing.current) return;
             if (!passage && e.key === 'Enter') {
               e.preventDefault();
-              area.current?.closest('[data-field]')?.querySelector<HTMLElement>(name === 'source' ? '[name="body"]' : 'input')?.focus();
+              area.current?.closest('[data-field]')?.querySelector<HTMLElement>(name && NEXT[name] ? `[name="${NEXT[name]}"]` : 'input')?.focus();
             }
             if (style && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'u') {
               e.preventDefault();
@@ -189,9 +195,9 @@ function WordDialog({ source, mode, range, single, close, apply }: {
         </div>
         <footer class="dialog-footer">
           {ruby && existing?.kind === 'ruby' &&
-            <button type="button" class="button danger" onClick={() => apply(selection, '')}>削除</button>}
-          <button type="button" class="button" onClick={close}>キャンセル</button>
-          <button class="button primary" disabled={!valid || (ruby && !reading.trim())}>{remove ? '傍線を外す' : '適用'}</button>
+            <button type="button" class="button danger" onClick={() => apply(selection, '')}><span class="label">削除</span></button>}
+          <button type="button" class="button" onClick={close}><span class="label">キャンセル</span></button>
+          <button class="button primary" disabled={!valid || (ruby && !reading.trim())}><span class="label">{remove ? '傍線を外す' : '適用'}</span></button>
         </footer>
       </form>
     </Dialog>

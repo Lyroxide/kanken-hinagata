@@ -15,7 +15,7 @@ export interface PdfOptions {
   date?: Date;
 }
 
-const SITE_NAME = '漢検一級模試メーカー';
+const SITE_NAME = '漢検模試メーカー';
 
 const SIZES: Record<PaperSize, [width: number, height: number]> = {
   A4: [841.89, 595.276],

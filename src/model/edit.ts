@@ -1,6 +1,6 @@
 import { parseMarkup } from './markup.ts';
 import type { MarkStyle, Segment } from './markup.ts';
-import type { Question } from './paper.ts';
+import type { GojiItem, Question } from './paper.ts';
 
 export interface Edit {
   text: string;
@@ -69,6 +69,13 @@ export function setMarkAnswer(text: string, markIndex: number, answer: string): 
   if (!mark) return text;
   const clean = answer.replace(/[【】［］〔〕\n]/g, '');
   return text.slice(0, mark.start + 1 + mark.text.length) + (clean && `｜${clean}`) + text.slice(mark.end - 1);
+}
+
+export function splitInlineCorrection(item: GojiItem): GojiItem {
+  const mark = marksOf(item.text).find((m) => m.answer.trim());
+  if (!mark) return item;
+  const { text } = unwrap({ text: item.text, start: mark.start, end: mark.end }, [mark]);
+  return { text, wrong: mark.text.trim(), right: mark.answer.trim() };
 }
 
 export function splitInlineAnswer(question: Question): Question {

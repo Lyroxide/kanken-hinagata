@@ -76,6 +76,8 @@ h3 { font-size: 14px; font-weight: 600; }
 .icon-button { width: 34px; height: 34px; color: #525a60; }
 .button { height: 37px; padding: 0 14px; background: #fff; border: 1px solid #d6dadd; }
 .button svg { width: 16px; height: 16px; }
+/* Firefox and Chromium round a font's ascent differently, so centre the letters rather than their line box. */
+.label { text-box: trim-both cap alphabetic; }
 .button:hover:not(:disabled) { background: #f6f7f8; border-color: #bdc4c9; }
 .icon-button:hover:not(:disabled), .text-tool:hover:not(:disabled), .files-button[aria-expanded=true] { background: #eceff0; }
 .primary, .primary:hover:not(:disabled) { color: white; background: var(--accent); border-color: var(--accent); font-weight: 600; }
@@ -179,6 +181,7 @@ progress::-moz-progress-bar { background: var(--success); border-radius: 3px; }
   right: 0;
   top: calc(100% + 8px);
 }
+.file-level { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 6px 10px; color: var(--muted); font-size: 12px; }
 .file-menu > button, .draft > button:first-child, .draft { display: flex; align-items: center; width: 100%; }
 .file-menu > button, .draft > button:first-child {
   border-radius: 4px;
@@ -237,6 +240,8 @@ dialog::backdrop { background: rgb(21 29 35 / 32%); }
 .guide details[open] summary svg { transform: rotate(180deg); }
 .guide p { margin-bottom: 10px; font-size: 13px; line-height: 1.8; }
 .guide p:last-child { margin-bottom: 18px; }
+.guide .credit { padding: 14px 22px 0; border-top: 1px solid var(--faint); font-size: 12px; color: var(--muted); }
+.credit a { color: #395b6f; text-underline-offset: 3px; }
 .all-good { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 30px 16px; font-size: 13px; color: var(--success); }
 .review { width: min(570px, calc(100% - 28px)); }
 .review-count { display: flex; gap: 16px; padding: 16px 20px; color: var(--muted); font-size: 13px; }
@@ -294,6 +299,19 @@ dialog::backdrop { background: rgb(21 29 35 / 32%); }
 .compare-glyphs svg { width: 16px; height: 16px; }
 .compare-glyphs .copied { color: var(--success); }
 .compare-glyphs .icon-button::after { top: auto; bottom: calc(100% + 4px); }
+.review-tools { padding: 0 20px 14px; }
+.variants { width: min(480px, calc(100% - 28px)); }
+.variants input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent); }
+.variant-all, .variant-row { display: flex; align-items: center; gap: 12px; padding: 10px 24px; font-size: 13px; cursor: pointer; }
+.variant-all { color: var(--muted); }
+.variant-all small { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
+.variant-list { overflow-y: auto; max-height: 50dvh; margin-bottom: 18px; border-bottom: 1px solid var(--faint); }
+.variant-row + .variant-row, .variant-all + .variant-list { border-top: 1px solid var(--faint); }
+.variant-row:hover { background: #f6f7f8; }
+.variant-place { flex: 1; min-width: 0; }
+.variant-place small { display: block; font-size: 12px; color: var(--muted); }
+.variant-row b { font: 400 28px/1.3 "Moshi Print", var(--serif); }
+.variant-row svg { width: 16px; height: 16px; color: var(--muted); }
 .review-message { display: flex; align-items: center; gap: 8px; font-size: 13px; text-align: left; color: var(--warn); }
 .review-message svg:last-child { margin-left: auto; }
 .review-message svg { flex: none; }
@@ -375,6 +393,7 @@ dialog::backdrop { background: rgb(21 29 35 / 32%); }
   .save-state.error { font-size: 10px; }
   .save-state.error svg { display: none; }
   .guide details { padding: 0 18px; }
+  .guide .credit { padding-inline: 18px; }
   .dialog-body { padding: 18px; }
   .dialog-heading { padding: 10px 12px 10px 18px; }
   .dialog-footer { padding: 6px 18px 18px; }
@@ -390,6 +409,7 @@ dialog::backdrop { background: rgb(21 29 35 / 32%); }
 }
 @media (max-width: 350px) {
   .brand { gap: 4px; font-size: 14px; }
+  .brand img { width: 26px; height: 26px; }
   .brand span span { font-size: 9px; }
 }
 @media (prefers-reduced-motion: reduce) {

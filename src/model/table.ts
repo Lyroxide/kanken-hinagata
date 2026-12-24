@@ -1,4 +1,4 @@
-import { splitInlineAnswer } from './edit.ts';
+import { splitInlineAnswer, splitInlineCorrection } from './edit.ts';
 import { hasChoices } from './paper.ts';
 import type { Paper } from './paper.ts';
 
@@ -12,12 +12,15 @@ export const headings = {
   onkun: ['熟語', '音読み', '訓読みの語', '訓読み（送りがなを除く）'],
   tairui: ['問題の語', '答え', '読み'],
   koji: ['問題文', '答え'],
+  hyogai: ['問題文', '表外の読み'],
+  kyotsu: ['一つ目の文', '二つ目の文', '共通の漢字', '読み'],
+  goji: ['問題文', '誤字', '正しい漢字'],
 };
 
 export type Table = keyof typeof headings;
 
 export function rowsOf(paper: Paper, name: Table) {
-  const group = paper[name];
+  const group = paper[name] ?? [];
   return Array.isArray(group) ? group : group.items;
 }
 
@@ -32,11 +35,13 @@ export function fillRows(paper: Paper, name: Table, offset: number, rows: string
     switch (name) {
       case 'yomi':
       case 'kaki':
-      case 'koji': {
-        const old = paper[name][i];
+      case 'koji':
+      case 'hyogai': {
+        const list = paper[name]!;
+        const old = list[i];
         const q = splitInlineAnswer({ text: first, answer: '' });
         const unchanged = second === undefined && first === old.text;
-        paper[name][i] = { text: q.text, answer: second?.trim() || q.answer || (unchanged ? old.answer : '') };
+        list[i] = { text: q.text, answer: second?.trim() || q.answer || (unchanged ? old.answer : '') };
         break;
       }
       case 'goi': {
@@ -75,6 +80,24 @@ export function fillRows(paper: Paper, name: Table, offset: number, rows: string
         paper.tairui.items[i] = { word: first, answer, reading };
         break;
       }
+      case 'kyotsu': {
+        const { items } = paper.kyotsu!;
+        const q = items[i];
+        const other = second ?? (first === q.first ? q.second : '');
+        const same = first === q.first && other === q.second;
+        const answer = third ?? (same ? q.answer : '');
+        items[i] = { first, second: other, answer, reading: fourth ?? (same && answer === q.answer ? q.reading : '') };
+        break;
+      }
+      case 'goji': {
+        const q = paper.goji![i];
+        const inline = splitInlineCorrection({ text: first, wrong: '', right: '' });
+        const same = first === q.text;
+        const wrong = second?.trim() || inline.wrong || (second === undefined && same ? q.wrong : '');
+        const right = third?.trim() || inline.right || (third === undefined && same && wrong === q.wrong ? q.right : '');
+        paper.goji![i] = { text: inline.text, wrong, right };
+        break;
+      }
     }
   });
 }
@@ -84,8 +107,8 @@ export function previewRows(paper: Paper, name: Table, offset: number, rows: str
   fillRows(copy, name, offset, rows);
   const end = offset + rows.length;
   switch (name) {
-    case 'yomi': case 'kaki': case 'koji':
-      return copy[name].slice(offset, end).map((q) => [q.text, q.answer]);
+    case 'yomi': case 'kaki': case 'koji': case 'hyogai':
+      return copy[name]!.slice(offset, end).map((q) => [q.text, q.answer]);
     case 'goi': return copy.goi.items.slice(offset, end).map((q) => [q.meaning, q.answer, q.reading]);
     case 'yojiKaki': return copy.yojiKaki.items.slice(offset, end).map((q) => [q.word, q.reading]);
     case 'yojiImi': return copy.yojiImi.items.slice(offset, end)
@@ -93,5 +116,7 @@ export function previewRows(paper: Paper, name: Table, offset: number, rows: str
     case 'jukujikun': return copy.jukujikun.slice(offset, end).map((q) => [q.word, q.reading]);
     case 'onkun': return copy.onkun.slice(offset, end).map((q) => [q.jukugo, q.on, q.kunWord, q.kun]);
     case 'tairui': return copy.tairui.items.slice(offset, end).map((q) => [q.word, q.answer, q.reading]);
+    case 'kyotsu': return copy.kyotsu!.items.slice(offset, end).map((q) => [q.first, q.second, q.answer, q.reading]);
+    case 'goji': return copy.goji!.slice(offset, end).map((q) => [q.text, q.wrong, q.right]);
   }
 }

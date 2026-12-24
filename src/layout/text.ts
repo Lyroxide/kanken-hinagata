@@ -7,7 +7,7 @@ import { setLine } from './line.ts';
 
 export type { Cell, Glyph, MarkupOptions, TextStyle } from './cells.ts';
 export {
-  frameCell, glyphsOf, instructionCells, markupCells, missingChars, spaceCell, textCells, tightBrackets, withMark, withRuby,
+  frameCell, glyphsOf, instructionCells, isClosing, isOpening, markupCells, missingChars, spaceCell, textCells, tightBrackets, withMark, withRuby,
 } from './cells.ts';
 export type { BreakOptions, Line, LineOptions, PlacedCell } from './line.ts';
 export { breakLines, setLine, splitAtPause } from './line.ts';

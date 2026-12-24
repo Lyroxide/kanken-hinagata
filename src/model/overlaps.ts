@@ -3,6 +3,7 @@ import { boxChoices, graphemes, splitYoji, yojiHalf } from './choices.ts';
 import { fieldNames, kanjiIn, levelOf, standardForm } from './kanji.ts';
 import { alternatives, parseMarkup, parseQuestion } from './markup.ts';
 import type { Segment } from './markup.ts';
+import { defaultTitle, isJun1 } from './paper.ts';
 import type { Paper } from './paper.ts';
 
 export interface Place {
@@ -34,6 +35,13 @@ export const fixedKanji = [
   '問題級氏名模試験検定日解答現代仮遣別紙案用書一次傍線部分読記音訓二漢字国三意味的確表語後選四熟入適切説',
   '問題級氏名解答欄間違設番号確認五次熟字訓当読記六語音義送注意例健勝七対類後中選漢一度使八故事成諺部分九文章傍線直波',
 ];
+
+export const fixedKanjiJun1 = [
+  '問題準級氏名模試験検定日解答現代仮遣別紙案用書一次傍線部分読記音訓二常漢字表外三熟語義送注意例健勝四各組文共通入後選五',
+  '問題準級氏名解答欄間違設番号確認六次各文使同音訓漢字一上誤下正記七四熟語入適切後選二説意味傍線部分読八対義類中度九故事成諺十章直波',
+];
+
+const ASKS_JOUYOU = /^(?:hyogai|kyotsu)\./;
 
 function location(ref: string, field: string, label: string, start = 0, end = start): Place {
   return { ref, field, label, start, end };
@@ -135,8 +143,11 @@ function fullAnswer(id: string, links: Locations, fragments: Fragments) {
   return { complete, places: matches };
 }
 
-function compareGlyphs(glyphs: Glyphs, fragments: Fragments, meta: Paper['meta']) {
-  const fixed = [fixedKanji[0] + (meta.date.trim() ? '' : '年月') + (meta.title.trim() ? '' : '漢検一級模試'), fixedKanji[1]];
+function compareGlyphs(glyphs: Glyphs, fragments: Fragments, paper: Paper) {
+  const { meta } = paper;
+  const jun1 = isJun1(paper);
+  const [first, second] = jun1 ? fixedKanjiJun1 : fixedKanji;
+  const fixed = [first + (meta.date.trim() ? '' : '年月') + (meta.title.trim() ? '' : defaultTitle(paper)), second];
   interface Group {
     chars: string[];
     places: Locations;
@@ -152,8 +163,11 @@ function compareGlyphs(glyphs: Glyphs, fragments: Fragments, meta: Paper['meta']
     groups.set(id, result);
     return result;
   };
+  const expectsRepeatsOf = (char: string) => jun1 && levelOf(char) === 'jouyou';
   for (const [char, { answer, target, given, text, ruby }] of glyphs) {
-    for (const [type, same] of [['answer', answer], ['target', target]] as const) {
+    const repeatsExpected = expectsRepeatsOf(char);
+    for (const [type, all] of [['answer', answer], ['target', target]] as const) {
+      const same = repeatsExpected ? new Map([...all].filter(([key]) => ASKS_JOUYOU.test(key))) : all;
       if (same.size < 2) continue;
       const repeated = group(`${type}:${[...same.keys()].join(',')}`, char, 2);
       for (const [key, place] of same) add(repeated.places, key, place);
@@ -167,10 +181,11 @@ function compareGlyphs(glyphs: Glyphs, fragments: Fragments, meta: Paper['meta']
         for (const page of sheets) clue.sheets.add(page);
       }
     }
+    if (repeatsExpected && ![...target.keys()].some((key) => ASKS_JOUYOU.test(key))) continue;
     if (target.size && ruby.size) {
       const note = group('ruby:' + [...target.keys()].join(','), char, 2);
       for (const printed of [target, ruby]) for (const [key, hit] of printed) add(note.places, key, hit);
-    } else if (target.size === 1 && !answer.size && (text.size || given.size)) {
+    } else if (!repeatsExpected && target.size === 1 && !answer.size && (text.size || given.size)) {
       const [id, place] = target.entries().next().value!;
       const others = [...given, ...text].filter(([, hit]) => hit.ref !== place.ref || place.field === 'body');
       if (!others.length) continue;
@@ -183,6 +198,7 @@ function compareGlyphs(glyphs: Glyphs, fragments: Fragments, meta: Paper['meta']
     if (!id.startsWith('clue:')) continue;
     const full = fullAnswer(id, group.places, fragments);
     if (full) Object.assign(group, full, { priority: 4 });
+    else if (group.chars.every(expectsRepeatsOf)) groups.delete(id);
   }
   const warnings: Overlap[] = [];
   for (const [id, { chars, places, sheets, complete }] of [...groups].sort((a, b) => b[1].priority - a[1].priority)) {
@@ -275,12 +291,13 @@ export function checkOverlaps(paper: Paper): Overlap[] {
     const printed = field === 'title' ? value.trimEnd().replace(/(?:試験問題|標準解答)$/, '') : value;
     index('text', printed, location(ref, field, fieldNames[field]));
   }
-  for (const [group, title] of [['yomi', '読み'], ['kaki', '書き取り'], ['koji', '故事']] as const) {
-    paper[group].forEach((q, i) => {
+  for (const [group, title] of [['yomi', '読み'], ['hyogai', '表外の読み'], ['kaki', '書き取り'], ['koji', '故事']] as const) {
+    const reading = group === 'yomi' || group === 'hyogai';
+    paper[group]?.forEach((q, i) => {
       const ref = `${group}.${i}`;
       const label = `${title} ${i + 1}番`;
-      prose(parseQuestion(q.text, group === 'yomi' ? 'yomi' : 'kaki'), location(ref, 'text', label), q.answer);
-      if (group !== 'yomi') answer(q.answer, ref, label);
+      prose(parseQuestion(q.text, reading ? 'yomi' : 'kaki'), location(ref, 'text', label), q.answer);
+      if (!reading) answer(q.answer, ref, label);
     });
   }
   paper.goi.items.forEach((q, i) => {
@@ -318,11 +335,13 @@ export function checkOverlaps(paper: Paper): Overlap[] {
       prompt(word, at);
     }
   }
-  for (const group of ['goi', 'yojiKaki', 'tairui'] as const) {
+  for (const group of ['goi', 'yojiKaki', 'tairui', 'kyotsu'] as const) {
+    const box = paper[group];
+    if (!box) continue;
     for (const { ref, word } of boxChoices(paper, group)) {
       const [, list, i] = ref.split('.');
-      const raw = list === 'items' ? paper[group].items[Number(i)].reading : paper[group].dummies[Number(i)];
-      const name = { goi: '語選択', yojiKaki: '四字 問1', tairui: '対義語・類義語' }[group];
+      const raw = list === 'items' ? box.items[Number(i)].reading : box.dummies[Number(i)];
+      const name = { goi: '語選択', yojiKaki: '四字 問1', tairui: '対義語・類義語', kyotsu: '共通の漢字' }[group];
       index('text', word, location(ref, 'reading', `${name} ${list === 'items' ? '' : '追加'}${Number(i) + 1}番 選択肢`, raw.indexOf(word)));
     }
   }
@@ -348,6 +367,18 @@ export function checkOverlaps(paper: Paper): Overlap[] {
     index('given', q.word, at);
     answer(q.answer, ref, label);
   });
+  paper.kyotsu?.items.forEach((q, i) => {
+    const ref = `kyotsu.items.${i}`;
+    const label = `共通の漢字 ${i + 1}番`;
+    for (const field of ['first', 'second'] as const) prose(parseMarkup(q[field]), location(ref, field, label));
+    answer(q.answer, ref, label);
+  });
+  paper.goji?.forEach((q, i) => {
+    const ref = `goji.${i}`;
+    const label = `誤字訂正 ${i + 1}番`;
+    prose(parseMarkup(q.text), location(ref, 'text', label));
+    index('answer', q.right, location(ref, 'right', label + ' 答え'));
+  });
   paper.passages.forEach((p, i) => {
     const ref = `passages.${i}`;
     const label = `文章${String.fromCharCode(65 + i)}`;
@@ -355,5 +386,5 @@ export function checkOverlaps(paper: Paper): Overlap[] {
     prose(parseMarkup(p.source), location(ref, 'source', label + ' 出典'));
   });
 
-  return [...comparePrompts(prompts), ...compareGlyphs(glyphs, fragments, paper.meta)];
+  return [...comparePrompts(prompts), ...compareGlyphs(glyphs, fragments, paper)];
 }

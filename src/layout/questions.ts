@@ -14,15 +14,17 @@ interface Band {
   baseline: number;
   y: number;
   lastEmOffset: number;
+  naturalSpanEm?: number;
+  pitch?: number;
   hit: { top: number; width: number; height: number };
 }
 
 export function questionBand(
-  sheet: Sheet, key: 'yomi' | 'kaki' | 'goi.items' | 'yojiImi.items' | 'koji', prompts: string[],
-  { right, step, baseline, y, lastEmOffset, hit }: Band, start = 0,
+  sheet: Sheet, key: 'yomi' | 'hyogai' | 'kaki' | 'goi.items' | 'yojiImi.items' | 'koji', prompts: string[],
+  { right, step, baseline, y, lastEmOffset, naturalSpanEm, pitch: natural = PITCH, hit }: Band, start = 0,
 ) {
   const proverb = key === 'koji';
-  const style = proverb ? 'kaki' : key === 'kaki' || key === 'yomi' ? key : undefined;
+  const style = proverb ? 'kaki' : key === 'hyogai' ? 'yomi' : key === 'kaki' || key === 'yomi' ? key : undefined;
   const questions = prompts.map((text) => {
     const parts = style ? parseQuestion(text, style) : parseMarkup(text);
     const cells = markupCells(parts, BODY, sheet.fonts);
@@ -53,12 +55,12 @@ export function questionBand(
     sheet.hit(ref, last - width / 2, hit.top, width + first - last, hit.height);
     const room = proverb && lines.length > 1 ? 164.2 : lastEmOffset;
     const longest = Math.max(...lines.map((l) => l.length));
-    const pitch = lines.length > 1 ? Math.min(PITCH, room / (longest - 1)) : undefined;
+    const pitch = lines.length > 1 ? Math.min(natural, room / (longest - 1)) : undefined;
     lines.forEach((line, j) => {
       const last = line.at(-1);
-      const nearRule = (key === 'kaki' || key === 'yomi') && last && last.body >= BODY.size;
+      const nearRule = style && !proverb && last && last.body >= BODY.size;
       const inset = nearRule ? (last.ruby || last.glued ? 4 : 2) : 0;
-      sentence(sheet, ref, line, x - j * inside, y, room - inset, key === 'goi.items' ? 17 : 16, pitch);
+      sentence(sheet, ref, line, x - j * inside, y, room - inset, naturalSpanEm ?? (key === 'goi.items' ? 17 : 16), pitch, natural);
     });
     x = last - gap;
     return { first, last };
@@ -89,16 +91,18 @@ function splitSentence(cells: Cell[], count: number): Cell[][] {
   return at ? [cells.slice(0, at), ...splitSentence(cells.slice(at), count - 1)] : [cells];
 }
 
-function sentence(
-  sheet: Sheet, ref: string, cells: Cell[], x: number, y: number, lastEmOffset: number, naturalLimit = 16, fixedPitch?: number,
+export function sentence(
+  sheet: Sheet, ref: string, cells: Cell[], x: number, y: number, lastEmOffset: number, naturalSpanEm = 16, fixedPitch?: number,
+  usual = PITCH,
 ) {
   if (!cells.length) return;
+  if (sheet.level === 'jun1' && !fixedPitch) cells = closePauses(cells, lastEmOffset);
   const natural = setLine(cells);
   const last = natural.cells.at(-1)!;
   const span = last.y / BODY.size;
   const height = lastEmOffset + BODY.size;
-  const desired = fixedPitch ?? (span >= naturalLimit ? lastEmOffset / span : PITCH);
-  const pitch = Math.min(desired, span > 0 && last.length < lastEmOffset ? (height - last.length) / span : PITCH);
+  const desired = fixedPitch ?? (span >= naturalSpanEm ? lastEmOffset / span : usual);
+  const pitch = Math.min(desired, span > 0 && last.length < lastEmOffset ? (height - last.length) / span : usual);
   const line = setLine(cells, { pitch: Math.max(10.2, pitch) / BODY.size });
   const scale = Math.min(1, pitch / 10.2, height / Math.max(line.end, 1));
   if (scale < 0.75) sheet.flag(ref);
@@ -113,6 +117,12 @@ function sentence(
   const items = drawLine(line, x, y, { markGap: 1.94 });
   if (items.some((item) => item.kind === 'text' && item.size * (item.sy ?? 1) < 4)) sheet.flag(ref);
   sheet.add(...items);
+}
+
+function closePauses(cells: Cell[], lastEmOffset: number): Cell[] {
+  const length = setLine(cells).cells.at(-1)!.y;
+  if (length * PITCH / BODY.size < lastEmOffset + 1.3 * BODY.size) return cells;
+  return cells.map((cell, i) => (isPause(cell) && i < cells.length - 1 ? { ...cell, trail: cell.trail * 0.15 } : cell));
 }
 
 export function numbered(sheet: Sheet, n: number, x: number, baseline: number, size = 10) {

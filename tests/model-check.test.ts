@@ -58,6 +58,9 @@ test('a blank paper has one problem per question, per set of dummies and per pas
     tairui: { done: 0, total: 10 },
     koji: { done: 0, total: 10 },
     passages: { done: 0, total: 20 },
+    hyogai: { done: 0, total: 0 },
+    kyotsu: { done: 0, total: 0 },
+    goji: { done: 0, total: 0 },
   });
 });
 

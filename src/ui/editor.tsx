@@ -1,8 +1,9 @@
 import { ClipboardList, PanelLeft } from 'lucide-preact';
 import { useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
-import { passageCounts, passageMarks } from '../model/answers.ts';
+import { passageCounts } from '../model/answers.ts';
 import { parseRows } from '../model/paste.ts';
+import { defaultTitle } from '../model/paper.ts';
 import type { Meta, Paper } from '../model/paper.ts';
 import { fillRows } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
@@ -13,11 +14,11 @@ import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { PassageEditor, PassageTabs } from './passages.tsx';
 import { Field, Questions, rowRange } from './questions.tsx';
-import { sections, tabLabels } from './sections.ts';
+import { sections, tabsOf } from './sections.ts';
 import type { Change, Focus, Position } from './sections.ts';
 
-const metaLabels: [keyof Meta, string, string][] = [
-  ['title', '模試の名前', '第１回　漢検一級模試'],
+const metaLabels: [keyof Meta, string, string?][] = [
+  ['title', '模試の名前'],
   ['edition', '年度・版', '２０２６年度'],
   ['date', '検定日', '　　　年　　月　　日'],
   ['author', '作成者', '氏名・団体名'],
@@ -29,7 +30,7 @@ function Cover({ paper, change, issues }: { paper: Paper; change: Change; issues
     <div class="cover stack">
       {metaLabels.map(([key, label, hint]) => (
         <div data-field={`meta.${key}`}>
-          <Field name={key} label={label} value={paper.meta[key]} hint={hint}
+          <Field name={key} label={label} value={paper.meta[key]} hint={hint ?? `第１回　${defaultTitle(paper)}`}
             onValue={(value) => change((p) => p.meta[key] = value, `meta.${key}`)} />
           <Warnings problems={issues.get(`meta.${key}`)} />
         </div>
@@ -52,11 +53,11 @@ interface Props {
 export function Editor({ paper, fonts, change, position: { section, tab }, go, openMenu, onFocus, issues }: Props) {
   const [bulk, setBulk] = useState<BulkStart | null>(null);
   const { title } = sections[section];
-  const points = section === 'passages' ? passageCounts(passageMarks(paper.passages)).points : sections[section].points;
+  const points = section === 'passages' ? passageCounts(paper).points : sections[section].points;
   const switchTab = (tab: number) => go({ section, tab });
   const name: Table | null = section === 'meta' || section === 'passages' ? null
     : section === 'yoji' ? (tab ? 'yojiImi' : 'yojiKaki') : section;
-  const tabs = tabLabels[section];
+  const tabs = tabsOf(section, paper);
   const passageProps = { tab, paper, change, switchTab, issues };
   return (
     <section class="editor" aria-label="問題編集">

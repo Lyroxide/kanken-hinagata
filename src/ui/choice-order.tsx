@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, GripVertical, ListOrdered, RotateCcw, Shuffle } from 'lucide-preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { choiceBox } from '../layout/choice-box.ts';
 import { Sheet } from '../layout/sheet.ts';
@@ -8,6 +8,7 @@ import type { BoxChoice } from '../model/choices.ts';
 import type { ChoiceBox, Paper } from '../model/paper.ts';
 import { renderSvg } from '../render/svg.ts';
 import { Dialog, IconButton } from './controls.tsx';
+import { PaperLevel } from './sections.ts';
 import type { Change } from './sections.ts';
 
 interface Props {
@@ -24,8 +25,9 @@ function Label({ word, half }: BoxChoice) {
 }
 
 function PrintBox({ name, fonts, choices }: Pick<Props, 'name' | 'fonts'> & { choices: BoxChoice[] }) {
+  const level = useContext(PaperLevel);
   if (!fonts) return null;
-  const sheet = new Sheet(fonts);
+  const sheet = new Sheet(fonts, level);
   choiceBox(sheet, name, choices);
   const { items } = sheet.page;
   const frame = items.find((item) => item.kind === 'rect');
@@ -35,11 +37,11 @@ function PrintBox({ name, fonts, choices }: Pick<Props, 'name' | 'fonts'> & { ch
 }
 
 function Arrange({ name, paper, fonts, change, close }: Props & { close: () => void }) {
-  const [order, setOrder] = useState(paper[name].order);
+  const [order, setOrder] = useState(paper[name]!.order);
   const [dragging, setDragging] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const pointer = useRef({ x: 0, y: 0 });
-  const choices = boxChoices({ ...paper, [name]: { ...paper[name], order } }, name);
+  const choices = boxChoices({ ...paper, [name]: { ...paper[name]!, order } }, name);
   const move = (from: number, to: number) => {
     if (from === to || from < 0 || to < 0 || to >= choices.length) return;
     const next = choices.map(choiceKey);
@@ -72,17 +74,17 @@ function Arrange({ name, paper, fonts, change, close }: Props & { close: () => v
   }, [dragging, order]);
   const apply = () => {
     change((p) => {
-      if (order) p[name].order = order;
-      else delete p[name].order;
+      if (order) p[name]!.order = order;
+      else delete p[name]!.order;
     });
     close();
   };
   return (
     <Dialog title="選択肢の並べ替え" class="choice-dialog" onClose={close}>
       <div class="choice-actions">
-        <button class="text-tool" onClick={() => setOrder(shuffleChoices(choices))}><Shuffle />シャッフル</button>
+        <button class="text-tool" onClick={() => setOrder(shuffleChoices(choices))}><Shuffle /><span class="label">シャッフル</span></button>
         <button class="text-tool" disabled={!order} onClick={() => setOrder(undefined)}>
-          <RotateCcw />{name === 'yojiImi' ? '初期順に戻す' : '五十音順に戻す'}
+          <RotateCcw /><span class="label">{name === 'yojiImi' ? '初期順に戻す' : '五十音順に戻す'}</span>
         </button>
       </div>
       <div class="choice-body">
@@ -111,8 +113,8 @@ function Arrange({ name, paper, fonts, change, close }: Props & { close: () => v
         <PrintBox {...{ name, fonts, choices }} />
       </div>
       <footer class="dialog-footer">
-        <button class="button" onClick={close}>キャンセル</button>
-        <button class="button primary" onClick={apply}>適用</button>
+        <button class="button" onClick={close}><span class="label">キャンセル</span></button>
+        <button class="button primary" onClick={apply}><span class="label">適用</span></button>
       </footer>
     </Dialog>
   );
@@ -129,9 +131,9 @@ export function ChoiceTools(props: Props) {
         <h3>選択肢</h3>
         <button class="text-tool" disabled={disabled} onClick={() => {
           const order = shuffleChoices(choices);
-          change((p) => p[name].order = order);
-        }}><Shuffle />シャッフル</button>
-        <button class="text-tool" disabled={disabled} onClick={() => setOpen(true)}><ListOrdered />並べ替え</button>
+          change((p) => p[name]!.order = order);
+        }}><Shuffle /><span class="label">シャッフル</span></button>
+        <button class="text-tool" disabled={disabled} onClick={() => setOpen(true)}><ListOrdered /><span class="label">並べ替え</span></button>
       </div>
       {choices.length > 0 && <div class="choice-summary" aria-live="polite" aria-atomic="true">
         {choices.map((c) => <span key={choiceKey(c)}><Label {...c} /></span>)}

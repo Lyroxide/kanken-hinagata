@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Plus, X } from 'lucide-preact';
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
-import { splitInlineAnswer } from '../model/edit.ts';
+import { splitInlineAnswer, splitInlineCorrection } from '../model/edit.ts';
 import { MAX_DUMMIES } from '../model/file.ts';
 import { hasChoices } from '../model/paper.ts';
 import type { Half, Paper, YojiChoice } from '../model/paper.ts';
@@ -13,6 +13,7 @@ import { Dialog, IconButton, Segments } from './controls.tsx';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { MarkedField, ProseField } from './marked-field.tsx';
+import { tabSplit } from './sections.ts';
 import type { Change } from './sections.ts';
 
 interface Props {
@@ -23,8 +24,7 @@ interface Props {
 
 export function rowRange(name: Table, tab: number, paper: Paper) {
   const length = rowsOf(paper, name).length;
-  const splits: Partial<Record<Table, number>> = { yomi: 20, kaki: 18, tairui: 5 };
-  const split = splits[name];
+  const split = tabSplit(name, paper);
   return { from: tab && split ? split : 0, to: !tab && split ? split : length };
 }
 
@@ -74,17 +74,18 @@ function Question({ name, paper, change, i }: Props & { i: number }) {
       hint={hint} answer={answer} class={className} />;
   switch (name) {
     case 'yomi':
+    case 'hyogai':
     case 'koji':
     case 'kaki': {
-      const q = paper[name][i];
-      const reading = name === 'yomi';
+      const q = paper[name]![i];
+      const reading = name === 'yomi' || name === 'hyogai';
       return (
         <MarkedField source={q.text} label={`${i + 1}番の問題文`} style={reading ? 'yomi' : 'kaki'}
           placeholder={reading ? '問題文' : '問題文（書き取り部分はカタカナ）'}
           onChange={(text, typing) => change((p) => {
-            p[name][i] = splitInlineAnswer({ text, answer: p[name][i].answer });
+            p[name]![i] = splitInlineAnswer({ text, answer: p[name]![i].answer });
           }, typing ? ref + '.text' : undefined)}>
-          {input('answer', '答え', q.answer, (p, value) => p[name][i].answer = value, reading ? 'ひらがな' : '漢字', 0, 'short-answer')}
+          {input('answer', '答え', q.answer, (p, value) => p[name]![i].answer = value, reading ? 'ひらがな' : '漢字', 0, 'short-answer')}
         </MarkedField>
       );
     }
@@ -141,6 +142,33 @@ function Question({ name, paper, change, i }: Props & { i: number }) {
         </div>
       );
     }
+    case 'kyotsu': {
+      const q = paper.kyotsu!.items[i];
+      const sentence = (key: 'first' | 'second', label: string) =>
+        <ProseField name={key} label={label} source={q[key]} placeholder="文（漢字が入る所に（　）と入力）"
+          onChange={(v, typing) => change((p) => p.kyotsu!.items[i][key] = v, typing ? `${ref}.${key}` : undefined)} />;
+      return <>
+        {sentence('first', '一つ目の文')}
+        {sentence('second', '二つ目の文')}
+        <div class="paired">
+          {input('answer', '共通の漢字', q.answer, (p, value) => p.kyotsu!.items[i].answer = value, '常用漢字一字', 0)}
+          {input('reading', '選択肢の読み', q.reading, (p, value) => p.kyotsu!.items[i].reading = value, 'ひらがな')}
+        </div>
+      </>;
+    }
+    case 'goji': {
+      const q = paper.goji![i];
+      return <>
+        <ProseField name="text" label="問題文" source={q.text} placeholder="誤字を一字だけ含む文"
+          onChange={(v, typing) => change((p) => {
+            p.goji![i] = splitInlineCorrection({ ...p.goji![i], text: v });
+          }, typing ? ref + '.text' : undefined)} />
+        <div class="paired">
+          {input('wrong', '誤字', q.wrong, (p, value) => p.goji![i].wrong = value, '漢字一字', 0)}
+          {input('right', '正しい漢字', q.right, (p, value) => p.goji![i].right = value, '漢字一字', 1)}
+        </div>
+      </>;
+    }
     case 'tairui': {
       const q = paper.tairui.items[i];
       return (
@@ -188,8 +216,8 @@ function ChangeHalf({ paper, change, i }: { paper: Paper; change: Change; i: num
             </label>
           </div>
           <footer class="dialog-footer">
-            <button type="button" class="button" onClick={cancel}>キャンセル</button>
-            <button class="button primary">変更</button>
+            <button type="button" class="button" onClick={cancel}><span class="label">キャンセル</span></button>
+            <button class="button primary"><span class="label">変更</span></button>
           </footer>
         </form>
       </Dialog>}
@@ -199,16 +227,16 @@ function ChangeHalf({ paper, change, i }: { paper: Paper; change: Change; i: num
 
 function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
   if (!hasChoices(name)) return null;
-  const choices = paper[name].dummies;
-  const minimum = name === 'goi' || name === 'yojiImi' ? 3 : 0;
+  const choices = paper[name]!.dummies;
+  const minimum = name === 'yojiKaki' || name === 'tairui' ? 0 : 3;
   return (
     <div class="dummies">
       <div class="row-heading">
         <h3>答え以外の選択肢</h3>
         <button class="text-tool" disabled={choices.length >= MAX_DUMMIES} onClick={() => change((p) => {
           if (name === 'yojiImi') p.yojiImi.dummies.push({ word: '', half: 'first' });
-          else p[name].dummies.push('');
-        })}><Plus />追加</button>
+          else p[name]!.dummies.push('');
+        })}><Plus /><span class="label">追加</span></button>
       </div>
       {choices.map((choice, i) => {
         const ref = `${name}.dummies.${i}`;
@@ -222,12 +250,12 @@ function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
                   const value = e.currentTarget.value;
                   change((p) => {
                     if (name === 'yojiImi') p.yojiImi.dummies[i].word = value;
-                    else p[name].dummies[i] = value;
+                    else p[name]!.dummies[i] = value;
                   }, ref);
                 }} />
               {typeof choice !== 'string' && <HalfPicker choice={choice} set={(half) => change((p) => p.yojiImi.dummies[i].half = half)} />}
               {i >= minimum && <IconButton label="選択肢を削除" onClick={() => change((p) => {
-                p[name].dummies.splice(i, 1);
+                p[name]!.dummies.splice(i, 1);
                 remapChoices(p, name, 'dummies', (n) => n === i ? -1 : n > i ? n - 1 : n);
               })}><X /></IconButton>}
             </div>

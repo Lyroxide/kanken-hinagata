@@ -195,6 +195,8 @@ textarea.field { resize: vertical; min-height: 96px; line-height: 1.65; }
 .field-warnings { font-size: 12px; color: var(--warn); line-height: 1.65; overflow-wrap: anywhere; }
 .field-warnings p { margin: 0; }
 .field-warnings summary { cursor: pointer; width: fit-content; padding-block: 4px; }
+.kanji-warning { display: flex; align-items: center; gap: 4px; }
+.kanji-warning .text-tool { color: #395b6f; margin-right: -6px; }
 .kanji-issue {
   display: flex;
   align-items: center;
@@ -205,7 +207,7 @@ textarea.field { resize: vertical; min-height: 96px; line-height: 1.65; }
   color: var(--warn);
 }
 .kanji-issue svg { height: 14px; width: 14px; flex: none; }
-.kanji-issue svg:last-child { margin-left: auto; }
+.kanji-issue span + svg { margin-left: auto; }
 .kanji-issue:hover span { text-decoration: underline; text-underline-offset: 3px; }
 .choice-tools { padding: 10px var(--inset) 12px; border-bottom: 1px solid var(--line); background: #fafbfb; }
 .choice-tools .row-heading { gap: 3px; margin-right: -6px; }

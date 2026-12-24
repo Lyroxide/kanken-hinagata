@@ -1,13 +1,12 @@
-import { passageCounts, passageMarks } from '../model/answers.ts';
-import { boxChoices, graphemes } from '../model/choices.ts';
-import { alternatives } from '../model/markup.ts';
+import { passageCounts } from '../model/answers.ts';
+import { boxChoices } from '../model/choices.ts';
 import type { Paper } from '../model/paper.ts';
 import type { Fonts, Page } from './display.ts';
-import { passages } from './passages.ts';
+import { onkunWord, twoRowWord } from './blocks.ts';
 import { choiceBox } from './choice-box.ts';
+import { passages } from './passages.ts';
 import { numbered, questionBand } from './questions.ts';
 import { gothic, kanaNumbers, mincho, Sheet } from './sheet.ts';
-import { textCells } from './text.ts';
 
 export function layoutQuestionPage2(paper: Paper, fonts: Fonts): Page {
   const s = new Sheet(fonts);
@@ -29,24 +28,18 @@ export function layoutQuestionPage2(paper: Paper, fonts: Fonts): Page {
   synonyms(s, paper);
   proverbs(s, paper);
 
-  const { writing, reading, points } = passageCounts(passageMarks(paper.passages));
+  const { writing, reading, points } = passageCounts(paper);
   const last = kanaNumbers[reading - 1] ?? String(reading);
   s.section(9, 491.7, 62.65);
   s.instruction(`文章中の傍線（1〜${writing}）の*カタカナ*を*漢字*に直し、波線（ア〜${last}）の*漢字*の*読み*を*ひらがな*で記せ。`,
     492.09, 68.28, 9.892, 9.2);
-  s.points(492.4, 678.26, points, `2×${writing}`, `1×${reading}`);
+  s.points(492.4, 678.26, points, [`2×${writing}`, `1×${reading}`]);
+  s.box(38.48, 78.86, 472.24, 669.41, 0.4, [1.8, 1.8]);
   passages(s, paper.passages);
   s.rule(21.49, 532.09, 21.49, 570.03, 0.35);
   s.vertical('おわり', mincho(11.39), 21.49, 584.17, 16.24);
   s.rule(21.49, 641.82, 21.49, 679.76, 0.35);
   return s.page;
-}
-
-function twoRowWord(s: Sheet, ref: string, word: string, x: number, y: number) {
-  const size = Math.max(11, Math.min(15.5, 74 / Math.max(1, graphemes(word).length)));
-  const cells = textCells(word, mincho(size), s.fonts);
-  s.fit(ref, cells, x, y, { height: 64, pitch: (cells.length === 2 ? 24.21 : 15.72) / 15.5 });
-  s.hit(ref, x - 11, y - 14, 22, 82);
 }
 
 function onkun(s: Sheet, paper: Paper) {
@@ -77,21 +70,6 @@ function onkun(s: Sheet, paper: Paper) {
     s.rule(x, 133.6, x, 161.75, 0.63, [1.13, 1.62]);
     onkunWord(s, ref, kunWord, x, 182.89, 65);
     s.hit(ref, x - 11, 65, 22, 185);
-  });
-}
-
-function onkunWord(s: Sheet, ref: string, text: string, x: number, y: number, height: number) {
-  const words = alternatives(text);
-  if (words.length <= 1) {
-    s.fit(ref, textCells(text, mincho(15.4), s.fonts), x, y, { height, pitch: 1.022 });
-    return;
-  }
-  const step = 21 / words.length;
-  const sx = 0.93 * step / 15;
-  if (sx < 0.6) s.flag(ref);
-  words.forEach((word, i) => {
-    const column = x + ((words.length - 1) / 2 - i) * step;
-    s.fit(ref, textCells(word, { ...mincho(15), sx }, s.fonts), column, y, { height, pitch: 1.014 });
   });
 }
 

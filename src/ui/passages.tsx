@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import { kanaNumbers, passageMarks } from '../model/answers.ts';
 import { setMarkAnswer } from '../model/edit.ts';
 import { MAX_PASSAGES } from '../model/markdown.ts';
+import { COUNTS, passageKakiCount } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
 import { Confirm, IconButton } from './controls.tsx';
 import { Warnings } from './issues.tsx';
@@ -45,7 +46,7 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
   return (
     <div class="passage-editor stack" data-field={ref}>
       <div class="row-heading">
-        <div class="passage-totals"><span>書き取り <b>{count}</b> / 10</span><span>読み <b>{marks.length - count}</b> / 10</span></div>
+        <div class="passage-totals"><span>書き取り <b>{count}</b> / {passageKakiCount(paper)}</span><span>読み <b>{marks.length - count}</b> / {COUNTS.passageYomi}</span></div>
         {paper.passages.length > 1 && <IconButton label={`文章${letter}を削除`} onClick={() => setConfirm(true)}><Trash2 /></IconButton>}
       </div>
       <ProseField name="source" label="出典" source={article.source} placeholder="著者名「作品名」"

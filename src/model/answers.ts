@@ -2,7 +2,7 @@ import { yojiBlank } from './choices.ts';
 import { alternatives, parseMarkup } from './markup.ts';
 import type { MarkStyle } from './markup.ts';
 import type { Paper, Passage } from './paper.ts';
-import { COUNTS } from './paper.ts';
+import { COUNTS, passageKakiCount } from './paper.ts';
 
 export const kanaNumbers = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン';
 
@@ -27,9 +27,9 @@ export function passageMarks(passages: Passage[]): PassageMark[] {
   );
 }
 
-export function passageCounts(marks: PassageMark[]) {
+export function passageCounts(paper: Paper, marks = passageMarks(paper.passages)) {
   const n = marks.filter((m) => m.style === 'kaki').length;
-  const writing = Math.max(COUNTS.passageKaki, n);
+  const writing = Math.max(passageKakiCount(paper), n);
   const reading = Math.max(COUNTS.passageYomi, marks.length - n);
   return { writing, reading, points: writing * 2 + reading };
 }
@@ -48,6 +48,9 @@ export interface AnswerSheet {
   koji: Answers;
   passageKaki: Answers;
   passageYomi: Answers;
+  hyogai: Answers;
+  kyotsu: Answers;
+  goji: { wrong: Answers; right: Answers };
 }
 
 export function answerSheet(paper: Paper): AnswerSheet {
@@ -67,5 +70,11 @@ export function answerSheet(paper: Paper): AnswerSheet {
     koji: paper.koji.map(answer),
     passageKaki: marked('kaki'),
     passageYomi: marked('yomi'),
+    hyogai: (paper.hyogai ?? []).map(answer),
+    kyotsu: (paper.kyotsu?.items ?? []).map(answer),
+    goji: {
+      wrong: (paper.goji ?? []).map(({ wrong }) => alternatives(wrong)),
+      right: (paper.goji ?? []).map(({ right }) => alternatives(right)),
+    },
   };
 }

@@ -21,7 +21,7 @@ export interface BoxChoice {
 export const choiceKey = ({ ref, variant }: BoxChoice) => variant ? `${ref}:${variant}` : ref;
 
 function readingsOf(paper: Paper, name: Exclude<ChoiceBox, 'yojiImi'>): BoxChoice[] {
-  const { items, dummies } = paper[name];
+  const { items, dummies } = paper[name]!;
   const shown: BoxChoice[] = [];
   const add = (readings: string[], ref: string) => readings.forEach((word, variant) => {
     shown.push({ word, ref, variant });
@@ -51,7 +51,7 @@ function yojiImiChoices(paper: Paper): BoxChoice[] {
 
 export function boxChoices(paper: Paper, name: ChoiceBox): BoxChoice[] {
   const choices = name === 'yojiImi' ? yojiImiChoices(paper) : readingsOf(paper, name);
-  const { order } = paper[name];
+  const { order } = paper[name]!;
   if (order?.length) {
     const ranks = new Map(order.map((key, i) => [key, i]));
     const rank = (c: BoxChoice) => ranks.get(choiceKey(c)) ?? order.length;
@@ -67,10 +67,10 @@ export function boxChoices(paper: Paper, name: ChoiceBox): BoxChoice[] {
 }
 
 export function remapChoices(paper: Paper, name: ChoiceBox, list: 'items' | 'dummies', move: (i: number) => number) {
-  const { order } = paper[name];
+  const { order } = paper[name]!;
   if (!order) return;
   const prefix = `${name}.${list}.`;
-  paper[name].order = order.flatMap((key) => {
+  paper[name]!.order = order.flatMap((key) => {
     if (!key.startsWith(prefix)) return [key];
     const [index, variant] = key.slice(prefix.length).split(':');
     const dest = move(Number(index));

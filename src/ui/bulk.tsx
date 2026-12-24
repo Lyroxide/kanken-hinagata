@@ -53,9 +53,9 @@ export function BulkDialog({ start, paper, change, close }: {
         {wrongHalf && <p class="error">傍線の位置は「前半」または「後半」で指定してください。</p>}
       </div>
       <footer class="dialog-footer">
-        <button class="button" onClick={close}>キャンセル</button>
+        <button class="button" onClick={close}><span class="label">キャンセル</span></button>
         <button class="button primary" disabled={!rows.length || !!overflow || tooWide || wrongHalf} onClick={apply}>
-          {rows.length ? `${rows.length}問を反映` : '反映'}
+          <span class="label">{rows.length ? `${rows.length}問を反映` : '反映'}</span>
         </button>
       </footer>
     </Dialog>

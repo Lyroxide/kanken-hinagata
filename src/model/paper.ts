@@ -1,3 +1,5 @@
+import type { SentenceWithBlank } from './markup.ts';
+
 /** A sentence with one marked part. `text` marks it as ［漢字］ or 【カタカナ】 (see markup.ts). */
 export interface Question {
   text: string;
@@ -66,6 +68,19 @@ export interface TairuiItem {
   reading: string;
 }
 
+export interface KyotsuItem {
+  first: SentenceWithBlank;
+  second: SentenceWithBlank;
+  answer: string;
+  reading: string;
+}
+
+export interface GojiItem {
+  text: string;
+  wrong: string;
+  right: string;
+}
+
 export interface Passage {
   /** Marks carry their answers: 【カタカナ｜漢字】 is a 書き取り, ［漢字｜よみ］ a 読み. One line per paragraph. */
   body: string;
@@ -74,8 +89,9 @@ export interface Passage {
 }
 
 export const choiceBoxes = ['goi', 'yojiKaki', 'yojiImi', 'tairui'] as const;
-export type ChoiceBox = typeof choiceBoxes[number];
-export const hasChoices = (name: string): name is ChoiceBox => choiceBoxes.some((box) => box === name);
+const jun1ChoiceBoxes = ['kyotsu', 'yojiKaki', 'yojiImi', 'tairui'] as const;
+export type ChoiceBox = typeof choiceBoxes[number] | typeof jun1ChoiceBoxes[number];
+export const hasChoices = (name: string): name is ChoiceBox => [...choiceBoxes, ...jun1ChoiceBoxes].some((box) => box === name);
 
 interface ChoiceGroup<T, Extra = string> {
   items: T[];
@@ -84,24 +100,43 @@ interface ChoiceGroup<T, Extra = string> {
   order?: string[];
 }
 
+export type Level = '1' | 'jun1';
+
 export interface Paper {
   version: 1;
+  level?: 'jun1';
   meta: Meta;
   /** ㈠ 1–20 音読み, 21–30 訓読み. */
   yomi: Question[];
-  /** ㈡ 19 and 20 are 国字. */
   kaki: Question[];
   goi: ChoiceGroup<GoiItem>;
   yojiKaki: ChoiceGroup<YojiKakiItem>;
-  /** ㈣ 問2. `seed` picks the default order of the box. */
   yojiImi: ChoiceGroup<YojiImiItem, YojiChoice> & { seed: number };
   jukujikun: Word[];
   onkun: OnkunItem[];
-  /** ㈦ 1–5 対義語, 6–10 類義語. */
   tairui: ChoiceGroup<TairuiItem>;
   koji: Question[];
   passages: Passage[];
+  hyogai?: Question[];
+  kyotsu?: ChoiceGroup<KyotsuItem>;
+  goji?: GojiItem[];
 }
+
+export interface Jun1Paper extends Paper {
+  level: 'jun1';
+  goi: ChoiceGroup<never, never>;
+  jukujikun: never[];
+  hyogai: Question[];
+  kyotsu: ChoiceGroup<KyotsuItem>;
+  goji: GojiItem[];
+}
+
+export const isJun1 = (paper: Paper): paper is Jun1Paper => paper.level === 'jun1';
+export const levelNames: Record<Level, string> = { 1: '一級', jun1: '準一級' };
+export const levelOf = (paper: Paper): Level => paper.level ?? '1';
+export const levelName = (paper: Paper) => levelNames[levelOf(paper)];
+export const defaultTitle = (paper: Paper) => `漢検${levelName(paper)}模試`;
+export const choiceBoxesOf = (paper: Paper): readonly ChoiceBox[] => isJun1(paper) ? jun1ChoiceBoxes : choiceBoxes;
 
 export const COUNTS = {
   yomi: 30,
@@ -117,13 +152,23 @@ export const COUNTS = {
   koji: 10,
   passageKaki: 10,
   passageYomi: 10,
+  hyogai: 10,
+  kyotsu: 5,
+  kyotsuDummies: 3,
+  goji: 5,
+  jun1PassageKaki: 5,
 } as const;
+
+export const passageKakiCount = (paper: Paper) => isJun1(paper) ? COUNTS.jun1PassageKaki : COUNTS.passageKaki;
 
 const times = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i));
 
-export function emptyPaper(): Paper {
+export function emptyPaper(level?: '1'): Paper;
+export function emptyPaper(level: 'jun1'): Jun1Paper;
+export function emptyPaper(level?: Level): Paper;
+export function emptyPaper(level: Level = '1'): Paper {
   const question = (): Question => ({ text: '', answer: '' });
-  return {
+  const paper: Paper = {
     version: 1,
     meta: { edition: '', title: '', date: '', author: '', note: '〔不許複製〕' },
     yomi: times(COUNTS.yomi, question),
@@ -140,5 +185,21 @@ export function emptyPaper(): Paper {
     tairui: { items: times(COUNTS.tairui, () => ({ word: '', answer: '', reading: '' })), dummies: [] },
     koji: times(COUNTS.koji, question),
     passages: times(3, () => ({ body: '', source: '' })),
+  };
+  if (level === '1') return paper;
+  const { version, ...sections } = paper;
+  return {
+    version,
+    level,
+    ...sections,
+    goi: { items: [], dummies: [] },
+    jukujikun: [],
+    passages: paper.passages.slice(0, 2),
+    hyogai: times(COUNTS.hyogai, question),
+    kyotsu: {
+      items: times(COUNTS.kyotsu, () => ({ first: '', second: '', answer: '', reading: '' })),
+      dummies: times(COUNTS.kyotsuDummies, () => ''),
+    },
+    goji: times(COUNTS.goji, () => ({ text: '', wrong: '', right: '' })),
   };
 }

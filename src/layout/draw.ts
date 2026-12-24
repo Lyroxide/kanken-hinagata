@@ -238,15 +238,21 @@ function wave(x: number, top: number, bottom: number, passage = false, ratio = 1
 export interface HorizontalOptions {
   align?: 'left' | 'center' | 'right';
   maxWidth?: number;
+  spacing?: number;
 }
 
 export function horizontalText(
   text: string, style: TextStyle, fonts: Fonts, x: number, baseline: number, options: HorizontalOptions = {},
 ): TextItem[] {
-  const { align = 'left', maxWidth = Infinity } = options;
+  const { align = 'left', maxWidth = Infinity, spacing = 0 } = options;
   const glyphs = glyphsOf(text, style.font, fonts);
   const natural = widthOf(glyphs, style.size) * (style.sx ?? 1);
   const width = Math.min(natural, maxWidth);
   const left = x - { left: 0, center: width / 2, right: width }[align];
-  return natural ? glyphRuns(glyphs, style, left, baseline, ((style.sx ?? 1) * width) / natural) : [];
+  if (!natural) return [];
+  const sx = ((style.sx ?? 1) * width) / natural;
+  if (!spacing) return glyphRuns(glyphs, style, left, baseline, sx);
+  const extra = spacing * (glyphs.length - 1) * { left: 0, center: 0.5, right: 1 }[align];
+  const spaced = glyphs.map((glyph) => ({ ...glyph, advance: glyph.advance + spacing / (style.size * sx) }));
+  return glyphRuns(spaced, style, left - extra, baseline, sx);
 }

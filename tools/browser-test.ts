@@ -5,11 +5,12 @@ import { unzipSync } from 'fflate';
 import { chromium, firefox, webkit } from 'playwright-core';
 import type { Locator, Page } from 'playwright-core';
 import { preview } from 'vite';
+import { sampleJun1Paper } from '../src/data/sample-jun1.ts';
 import { samplePaper as sitePaper } from '../src/data/sample.ts';
 import { referencePaper } from '../tests/reference.ts';
 import { answerSheet } from '../src/model/answers.ts';
 import { boxChoices } from '../src/model/choices.ts';
-import { parseFile, serialize } from '../src/model/file.ts';
+import { parseFile, saveName, serialize } from '../src/model/file.ts';
 import { choiceBoxes } from '../src/model/paper.ts';
 import type { ChoiceBox } from '../src/model/paper.ts';
 
@@ -66,6 +67,8 @@ async function checkGuide(p: Page) {
   const guide = p.getByRole('dialog', { name: '使い方' });
   await guide.getByText('保存・再開・別の端末への移動', { exact: true }).click();
   await guide.getByText(/バックアップや端末の移動/).waitFor();
+  assert.equal(await guide.getByRole('link', { name: 'らいろしぃ' }).getAttribute('href'), 'https://x.com/lyro_kanji');
+  assert.equal(await guide.getByRole('link', { name: /うどん模試/ }).getAttribute('href'), 'https://note.com/umiushi_udon/n/n8f16b99da112');
   assert(await guide.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await p.keyboard.press('Escape');
   await guide.waitFor({ state: 'detached' });
@@ -426,6 +429,19 @@ async function authoring(p: Page) {
   await button('コピーしました').waitFor();
   assert.equal(await p.locator('body').getAttribute('data-copied'), '国');
   assert.equal(await prompt.inputValue(), '國の風と髙と髙。');
+  await button('標準字体に変換').click();
+  assert.deepEqual(await p.locator('.variant-row b').allInnerTexts(), ['國', '国']);
+  await screenshot(p, 'convert');
+  await button('1か所を変換').click();
+  await select('text', '国', 0);
+  assert.equal(await prompt.inputValue(), '国の風と髙と髙。');
+  assert.equal(await row.locator('.mark').innerText(), '風');
+  await button('元に戻す').click();
+  await button('「國」を標準字体に変換').click();
+  await button('キャンセル').click();
+  assert.equal(await prompt.inputValue(), '國の風と髙と髙。');
+  await p.locator('.check-button').click();
+  await button('漢字 2').click();
   await p.locator('.review-items button').filter({ hasText: '髙' }).click();
   await select('text', '髙', '國の風と髙と'.length);
   await applyRuby(row, 'たか');
@@ -722,6 +738,106 @@ async function recovery(p: Page) {
   console.log('Legacy and future draft preservation, storage opt-in and reopening a >2 MB JSON passed.');
 }
 
+async function jun1(p: Page) {
+  track(p);
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const saved = async () => {
+    await p.locator('.files-button').click();
+    const { data } = await download(p, p.getByRole('button', { name: /編集データを保存/ }));
+    return parseFile(data.toString()).paper;
+  };
+  const section = (title: string) => p.locator('.section-link').filter({ hasText: title }).click();
+  await openReferenceDraft(p);
+  await ready(p);
+  assert.match(await p.locator('.brand').innerText(), /漢検一級/);
+  await p.locator('.files-button').click();
+  await button('準一級').click();
+  await screenshot(p, 'jun1-files');
+  await button('新規作成').click();
+  await p.getByLabel('模試の名前').fill('準一級の練習');
+  assert.match(await p.locator('.brand').innerText(), /漢検準一級/);
+  assert.match(await p.title(), /漢検準一級 模試メーカー/);
+  assert.equal(await p.locator('.section-link').count(), 10);
+
+  await section('表外の読み');
+  const row = p.locator('.question-row').first();
+  await row.locator('textarea').fill('［直｜ただ］ちに行く。');
+  assert.equal(await row.locator('input').inputValue(), 'ただ');
+  await section('共通の漢字');
+  await row.locator('[name=first]').fill('空が（　）い。');
+  await row.locator('[name=first]').press('Enter');
+  await row.locator('[name=second]:focus').pressSequentially('（　）葉の季節。');
+  await row.locator('[name=second]').press('Enter');
+  await row.locator('[name=answer]:focus').fill('青');
+  await row.locator('[name=reading]').fill('せい');
+  await section('誤字訂正');
+  await row.locator('textarea').fill('驟雨で［堅｜健］康を損なう。');
+  assert.equal(await row.locator('textarea').inputValue(), '驟雨で堅康を損なう。');
+  assert.deepEqual([await row.locator('[name=wrong]').inputValue(), await row.locator('[name=right]').inputValue()], ['堅', '健']);
+  await ready(p);
+  assert.equal(await row.locator('.flagged').count(), 0, '一級 kanji are not flagged in 準一級');
+  await screenshot(p, 'jun1-goji');
+  const typed = await saved();
+  assert.equal(typed.level, 'jun1');
+  assert.deepEqual(typed.kyotsu!.items[0], { first: '空が（　）い。', second: '（　）葉の季節。', answer: '青', reading: 'せい' });
+  assert.deepEqual(typed.goji![0], { text: '驟雨で堅康を損なう。', wrong: '堅', right: '健' });
+  await button('一括入力').click();
+  await p.locator('dialog textarea').fill('一つ目の文。\t一\t二\n三つ目の文。\t三\t四');
+  await button('2問を反映').click();
+  assert.equal(await p.locator('.question-row').nth(1).locator('[name=wrong]').inputValue(), '三');
+  await button('標準解答').click();
+  await ready(p);
+  await p.locator('[data-hit="goji.1"]').nth(1).click();
+  await p.locator('[data-field="goji.1"] [name=right]:focus').waitFor();
+  await p.locator('[data-hit="kyotsu.items.0"]').click();
+  await p.locator('[data-field="kyotsu.items.0"] [name=answer]:focus').waitFor();
+
+  await p.locator('.files-button').click();
+  await button('見本から作成').click();
+  await ready(p);
+  assert.deepEqual(await saved(), sampleJun1Paper);
+  await screenshot(p, 'jun1-sample');
+  for (let i = 0; i < 10; i++) {
+    await p.locator('.section-link').nth(i).click();
+    if (await p.locator('.editor-tabs').count()) await p.locator('.editor-tabs button').nth(1).click();
+    const input = p.locator('.form-scroll input').first();
+    const old = await input.inputValue();
+    await input.fill('新しい値');
+    await button('元に戻す').click();
+    assert.equal(await input.inputValue(), old);
+    await screenshot(p, 'jun1-section-' + i);
+  }
+  await section('共通の漢字');
+  await button('並べ替え').click();
+  await p.locator('.choice-print img').waitFor({ state: 'visible' });
+  await ready(p);
+  await screenshot(p, 'jun1-choices');
+  const first = await p.locator('.choice-word').first().innerText();
+  await button(first + 'を下へ').click();
+  await button('適用').click();
+  assert.equal(await p.locator('.choice-summary > span').nth(1).innerText(), first);
+  await button('PDF出力').click();
+  const { name, data } = await download(p, p.locator('.export .primary'));
+  assert.equal(name, saveName(sampleJun1Paper).replace(/\.json$/, '.zip'));
+  for (const [fileName, bytes] of Object.entries(unzipSync(data))) checkPdf(bytes, fileName.endsWith('標準解答.pdf') ? 1 : 2, 'B4');
+  await p.keyboard.press('Escape');
+  await p.locator('.files-button').click();
+  assert.deepEqual(await p.locator('.draft').filter({ hasText: '準一級の練習' }).locator('small').first().innerText(), '準一級');
+  await p.locator('.draft').filter({ hasText: referencePaper.meta.title }).locator('button').first().click();
+  await ready(p);
+  assert.equal(await p.locator('.section-link').count(), 9);
+  assert.match(await p.locator('.brand').innerText(), /漢検一級/);
+  await p.locator('.files-button').click();
+  await p.locator('.draft').filter({ hasText: '準一級の練習' }).locator('button').first().click();
+  await ready(p);
+  for (const width of [320, 390, 768, 930, 1152, 1366]) {
+    await p.setViewportSize({ width, height: 740 });
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow at ${width}px`);
+  }
+  await p.close();
+  console.log('準一級: new paper, its three sections, sample, choices, ZIP and switching between levels passed.');
+}
+
 async function importFiles(p: Page, files: string[]) {
   track(p);
   await p.goto(url);
@@ -733,7 +849,7 @@ async function importFiles(p: Page, files: string[]) {
       await p.getByRole('dialog', { name: '読み込み結果' }).waitFor();
       await p.keyboard.press('Escape');
     }
-    await p.locator('.section-link').nth(8).click();
+    await p.locator('.section-link').last().click();
     await ready(p);
     await screenshot(p, 'import-' + index);
     await p.getByRole('button', { name: 'ファイル', exact: true }).click();
@@ -808,6 +924,7 @@ try {
     await desktop(await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' }));
     await authoring(await browser.newPage({ viewport: { width: 1366, height: 820 }, locale: 'ja-JP' }));
     await arrangeChoices(await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' }));
+    await jun1(await browser.newPage({ viewport: { width: 1366, height: 820 }, locale: 'ja-JP' }));
     await mobile(await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: engine !== 'firefox', hasTouch: true, locale: 'ja-JP' }));
     const shared = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
     await drafts(await shared.newPage());
