@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { openFonts } from '../src/fonts/node.ts';
 import { layoutPaper } from '../src/layout/index.ts';
 import { checkPaper, progress } from '../src/model/check.ts';
@@ -8,6 +8,7 @@ import { kanjiIn } from '../src/model/kanji.ts';
 import { checkOverlaps, fixedKanji } from '../src/model/overlaps.ts';
 import type { Place } from '../src/model/overlaps.ts';
 import { emptyPaper } from '../src/model/paper.ts';
+import type { Paper } from '../src/model/paper.ts';
 import { issuesByRef } from '../src/ui/issues.tsx';
 import { referencePaper } from './reference.ts';
 
@@ -197,4 +198,49 @@ test('the fixed character list matches the two blank question pages and excludes
   expect(checkOverlaps(p)).toEqual([]);
   p.kaki[0].answer = '健勝';
   expect(checkOverlaps(p)[0].message).toContain('2枚目');
+});
+
+describe('the same choice twice in a box', () => {
+  const repeated = (p: Paper) => checkOverlaps(p).filter((o) => o.kind === 'choice')
+    .map(({ message, places }) => [message, ...places.map(({ ref, label }) => `${ref} ${label}`)]);
+
+  test('is found between questions and added choices, however it is spelt', () => {
+    const p = emptyPaper();
+    p.goi.items[1].reading = 'さん';
+    p.goi.dummies = ['サン', 'ざん', ' さん '];
+    p.yojiKaki.items[0].reading = 'こう／きょう';
+    p.yojiKaki.items[7].reading = 'こう';
+    p.yojiImi.items[2].word = '國士無双';
+    p.yojiImi.dummies[1] = { word: '国士無双', half: 'last' };
+    p.tairui.items[4].reading = 'かんせい';
+    p.tairui.items[5].reading = 'かんせい';
+    expect(repeated(p)).toEqual([
+      ['選択肢「さん」「サン」が重複しています', 'goi.items.1 語選択 2番', 'goi.dummies.0 語選択 追加1番', 'goi.dummies.2 語選択 追加3番'],
+      ['選択肢「こう」が重複しています', 'yojiKaki.items.0 四字 問1・1番', 'yojiKaki.items.7 四字 問1・8番'],
+      ['選択肢「國士無双」「国士無双」が重複しています', 'yojiImi.items.2 四字 問2・3番', 'yojiImi.dummies.1 四字 問2・追加2番'],
+      ['選択肢「かんせい」が重複しています', 'tairui.items.4 対義語・類義語 5番', 'tairui.items.5 対義語・類義語 6番'],
+    ]);
+    const { places } = checkOverlaps(p).find((o) => o.kind === 'choice')!;
+    expect(select(p.goi.dummies[2], places[2])).toBe('さん');
+    expect(checkPaper(p).filter((x) => x.overlap?.kind === 'choice').every((x) => x.confirmKey && !x.blocksPrint)).toBe(true);
+  });
+
+  test('is not looked for in other boxes, blanks or readings that are not printed', () => {
+    const p = emptyPaper();
+    p.goi.items[0].reading = 'かんせい';
+    p.yojiKaki.items[0].reading = 'かんせい';
+    p.tairui.items[0].reading = 'かんせい';
+    p.goi.items[1].reading = 'あん／いん';
+    p.goi.dummies = ['いん', '', ''];
+    p.tairui.items[1] = { word: '寒冷', answer: '温暖／暖和', reading: 'だん／だん' };
+    expect(repeated(p)).toEqual([]);
+    expect(repeated(referencePaper)).toEqual([]);
+  });
+
+  test('is found in 共通の漢字', () => {
+    const p = emptyPaper('jun1');
+    p.kyotsu!.items[0].reading = 'せい';
+    p.kyotsu!.dummies[0] = 'せい';
+    expect(repeated(p)).toEqual([['選択肢「せい」が重複しています', 'kyotsu.items.0 共通の漢字 1番', 'kyotsu.dummies.0 共通の漢字 追加1番']]);
+  });
 });

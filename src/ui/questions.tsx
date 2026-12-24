@@ -1,15 +1,20 @@
-import { ArrowDown, ArrowUp, Plus, X } from 'lucide-preact';
-import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { ArrowDown, ArrowUp, Parentheses, Plus, SpellCheck, X } from 'lucide-preact';
+import { Fragment } from 'preact';
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
+import { remapConfirmed } from '../model/confirm.ts';
 import { splitInlineAnswer, splitInlineCorrection } from '../model/edit.ts';
 import { MAX_DUMMIES } from '../model/file.ts';
+import { homophones } from '../model/homophones.ts';
+import { kanjiIn } from '../model/kanji.ts';
+import { BLANK } from '../model/markup.ts';
 import { hasChoices } from '../model/paper.ts';
 import type { Half, Paper, YojiChoice } from '../model/paper.ts';
 import { rowRef, rowsOf } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 import { ChoiceTools } from './choice-order.tsx';
-import { Dialog, IconButton, Segments } from './controls.tsx';
+import { Dialog, IconButton, Notify, Segments } from './controls.tsx';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { MarkedField, ProseField } from './marked-field.tsx';
@@ -69,6 +74,7 @@ export function Field({ label, class: name = '', ...props }: FieldProps) {
 
 function Question({ name, paper, change, i }: Props & { i: number }) {
   const ref = rowRef(name, i);
+  const notify = useContext(Notify);
   const input = (key: string, label: string, value: string, set: (p: Paper, value: string) => void, hint?: string, answer?: number, className?: string) =>
     <Field name={key} label={label} value={value} onValue={(value) => change((p) => set(p, value), ref + key)}
       hint={hint} answer={answer} class={className} />;
@@ -146,6 +152,10 @@ function Question({ name, paper, change, i }: Props & { i: number }) {
       const q = paper.kyotsu!.items[i];
       const sentence = (key: 'first' | 'second', label: string) =>
         <ProseField name={key} label={label} source={q[key]} placeholder="文（漢字が入る所に（　）と入力）"
+          tool={{
+            label: '空欄', title: '漢字が入る所に（　）を入れる', icon: <Parentheses />, disabled: !!q[key].match(BLANK),
+            run: (text, { start, end }) => ({ text: text.slice(0, start) + '（　）' + text.slice(end), caret: start + 3 }),
+          }}
           onChange={(v, typing) => change((p) => p.kyotsu!.items[i][key] = v, typing ? `${ref}.${key}` : undefined)} />;
       return <>
         {sentence('first', '一つ目の文')}
@@ -159,7 +169,17 @@ function Question({ name, paper, change, i }: Props & { i: number }) {
     case 'goji': {
       const q = paper.goji![i];
       return <>
-        <ProseField name="text" label="問題文" source={q.text} placeholder="誤字を一字だけ含む文"
+        <ProseField name="text" label="問題文" source={q.text} placeholder="誤字を一字だけ含む文" wrong={q.wrong}
+          tool={{
+            label: '誤字に指定', title: '選択した漢字を誤字の欄に入れる', icon: <SpellCheck />, disabled: !q.text,
+            run: (text, { start, end }) => {
+              const chosen = Array.from(kanjiIn(text), ({ 0: char, index }) => ({ char, index }))
+                .filter(({ char, index }) => start === end ? index <= start && start <= index + char.length : index < end && start < index + char.length);
+              if (!chosen.length || (start < end && chosen.length > 1)) return notify('問題文の漢字を一字選んでから押してください。');
+              change((p) => p.goji![i].wrong = chosen.at(-1)!.char);
+              document.querySelector<HTMLElement>(`[data-field="${ref}"] [name="right"]`)?.focus();
+            },
+          }}
           onChange={(v, typing) => change((p) => {
             p.goji![i] = splitInlineCorrection({ ...p.goji![i], text: v });
           }, typing ? ref + '.text' : undefined)} />
@@ -256,7 +276,9 @@ function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
               {typeof choice !== 'string' && <HalfPicker choice={choice} set={(half) => change((p) => p.yojiImi.dummies[i].half = half)} />}
               {i >= minimum && <IconButton label="選択肢を削除" onClick={() => change((p) => {
                 p[name]!.dummies.splice(i, 1);
-                remapChoices(p, name, 'dummies', (n) => n === i ? -1 : n > i ? n - 1 : n);
+                const move = (n: number) => n === i ? -1 : n > i ? n - 1 : n;
+                remapChoices(p, name, 'dummies', move);
+                remapConfirmed(p, `${name}.dummies`, move);
               })}><X /></IconButton>}
             </div>
             <Warnings problems={issues.get(ref)} />
@@ -273,8 +295,16 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
   const swap = (i: number, j: number) => change((p) => {
     const rows = rowsOf(p, name);
     [rows[i], rows[j]] = [rows[j], rows[i]];
-    if (hasChoices(name)) remapChoices(p, name, 'items', (n) => n === i ? j : n === j ? i : n);
+    const move = (n: number) => n === i ? j : n === j ? i : n;
+    if (hasChoices(name)) remapChoices(p, name, 'items', move);
+    remapConfirmed(p, hasChoices(name) ? `${name}.items` : name, move);
   });
+  const bracket = new Map<number, string>();
+  if (name === 'kaki' && !tab) {
+    for (const { start, end } of homophones(paper.kaki.slice(from, to).map(({ text }) => text))) {
+      for (let i = start; i <= end; i++) bracket.set(from + i, i === start ? 'first' : i === end ? 'last' : '');
+    }
+  }
   return (
     <>
       {hasChoices(name) && <ChoiceTools {...{ name, paper, change }} fonts={props.fonts} />}
@@ -284,10 +314,16 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
         const warnings = issues.get(ref);
         const canMove = (toIndex: number) => toIndex >= from && toIndex < to &&
           (name !== 'yojiKaki' || yojiHalf(i) === yojiHalf(toIndex));
-        return (
-          <div class="question-row" key={ref} data-field={ref} role="group" aria-label={`${i + 1}番`}>
+        const side = bracket.get(i);
+        return <Fragment key={ref}>
+          {name === 'yojiKaki' && i % 5 === 0 && <h3 class="half-heading">
+            {i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span><b aria-hidden="true">{i ? '〇〇□□' : '□□〇〇'}</b>
+          </h3>}
+          <div class="question-row" data-field={ref} role="group" aria-label={`${i + 1}番`}>
+            {side !== undefined && <span class={`homophone ${side}`} title="同じ読みが続くため、印刷時に一つの括弧でまとまります" />}
             <div class="number-col">
               <span class="number">{name === 'onkun' ? 'アイウエオ'[i] : i + 1}</span>
+              {side === 'first' && <small class="same-reading">同音</small>}
               <div class="move-tools">
                 <IconButton label="上へ移動" disabled={!canMove(i - 1)} onClick={() => swap(i, i - 1)}><ArrowUp /></IconButton>
                 <IconButton label="下へ移動" disabled={!canMove(i + 1)} onClick={() => swap(i, i + 1)}><ArrowDown /></IconButton>
@@ -298,7 +334,7 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
               <Warnings problems={warnings} />
             </div>
           </div>
-        );
+        </Fragment>;
       })}
       <Dummies {...props} />
     </>

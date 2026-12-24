@@ -9,7 +9,6 @@ import { checkPaper, progress } from '../src/model/check.ts';
 import type { Section } from '../src/model/check.ts';
 import { parseFile, pdfName, serialize } from '../src/model/file.ts';
 import { inspectField, kanjiIn, levelOf } from '../src/model/kanji.ts';
-import { importMarkdown } from '../src/model/markdown.ts';
 import { checkOverlaps, fixedKanjiJun1 } from '../src/model/overlaps.ts';
 import { emptyPaper } from '../src/model/paper.ts';
 import type { Jun1Paper } from '../src/model/paper.ts';
@@ -258,42 +257,6 @@ describe('files and tables of 準一級', () => {
     expect(goji.wrong).toHaveLength(5);
     expect(goji.right[0]).toEqual([reference.goji[0].right]);
     expect([kyotsu.length, hyogai.length, passageKaki.length]).toEqual([5, 10, 5]);
-  });
-
-  const lines = (n: number, line: string) => Array.from({ length: n }, () => line).join('\n');
-  it('reads Markdown by its headings', () => {
-    const { paper, notices } = importMarkdown(`# 練習
-## 表外の読み
-${lines(10, '［直｜ただ］ちに行く。')}
-## 共通の漢字
-青（せい）：空が（　）い。／（　）葉の季節。
-赤（せき）：一文だけ。
-## 誤字訂正
-［堅｜健？］康を保つ。 → 健康
-## 書き取り
-${lines(20, '庭の【ハナ｜花】。')}
-## 語選択
-閑静（かんせい）：もの静かなこと。
-`);
-    expect(paper.level).toBe('jun1');
-    const jun1 = paper as Jun1Paper;
-    expect(jun1.hyogai[9]).toEqual({ text: '［直］ちに行く。', answer: 'ただ' });
-    expect(jun1.kyotsu.items[0]).toEqual({ first: '空が（　）い。', second: '（　）葉の季節。', answer: '青', reading: 'せい' });
-    expect(jun1.kyotsu.items[1]).toEqual({ first: '', second: '', answer: '', reading: '' });
-    expect(jun1.goji[0]).toEqual({ text: '堅康を保つ。', wrong: '堅', right: '健' });
-    expect(jun1.kaki[19].answer).toBe('花');
-    expect(jun1.goi.items).toEqual([]);
-    const said = notices.join('\n');
-    expect(said).toContain('共通の漢字の2を読み取れませんでした');
-    expect(said).toContain('準一級にない大問は取り込めないので飛ばしました：語選択');
-    expect(said).toContain('共通の漢字と四字熟語の問2');
-    expect(said).toContain('誤字訂正の1');
-    expect(said).not.toContain('国字');
-    expect(said).toMatch(/空欄です：音読み、訓読み、音訓、四字熟語、/);
-  });
-
-  it.each([['準１級模試', 'jun1'], ['第1回 漢検準一級', 'jun1'], ['漢検一級模試', undefined]])('takes the level from the title %s', (title, level) => {
-    expect(importMarkdown(`# ${title}\n## 音読み\n［直｜ちょく］`).paper.level).toBe(level);
   });
 });
 

@@ -1,12 +1,12 @@
 /** Cells as spreadsheets copy them: tabs between, and "…" around a cell that contains a tab, a line break or a quote. */
 function splitCells(text: string): string[][] {
   const rows: string[][] = [[]];
-  for (const m of text.matchAll(/(?:"((?:[^"]|"")*)"(?=[\t\n]|$)|([^\t\n]*))(\t|\n|$)/g)) {
+  for (const m of text.replace(/\r\n?/g, '\n').matchAll(/(?:"((?:[^"]|"")*)"(?=[\t\n]|$)|([^\t\n]*))(\t|\n|$)/g)) {
     rows.at(-1)!.push((m[1]?.replaceAll('""', '"') ?? m[2]).replace(/\s*\n\s*/g, '').trim());
     if (m[3] === '\n') rows.push([]);
     if (!m[3]) break;
   }
-  return rows.filter((row) => row.some(Boolean));
+  return rows;
 }
 
 const DIGITS = '([0-9０-９]{1,3})';
@@ -40,8 +40,16 @@ function questionNumbers(rows: string[][]): (Numbered | null)[] {
   return rows.length >= 3 && bare.every(Boolean) && countsUp(bare) ? bare : rows.map(() => null);
 }
 
-export function parseRows(text: string): string[][] | null {
-  const rows = splitCells(text.replace(/\r\n?/g, '\n'));
+const hasText = (row: string[]) => row.some(Boolean);
+
+export const parseRows = (text: string) => withoutNumbers(splitCells(text).filter(hasText));
+
+export function parseColumns(text: string) {
+  const rows = splitCells(text);
+  return withoutNumbers(rows.slice(0, rows.findLastIndex(hasText) + 1));
+}
+
+function withoutNumbers(rows: string[][]): string[][] | null {
   if (!rows.length || (rows.length === 1 && rows[0].length === 1)) return null;
   const numbers = questionNumbers(rows);
   const inOwnColumn = rows.some((row, i) => row.length > 1 && numbers[i]?.length === row[0].length);

@@ -1,20 +1,21 @@
-import { ClipboardList, PanelLeft } from 'lucide-preact';
-import { useState } from 'preact/hooks';
+import { ArrowRight, ClipboardList, Copy, ListChecks, PanelLeft } from 'lucide-preact';
+import type { ComponentChildren } from 'preact';
+import { useContext, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { passageCounts } from '../model/answers.ts';
 import { parseRows } from '../model/paste.ts';
 import { defaultTitle } from '../model/paper.ts';
 import type { Meta, Paper } from '../model/paper.ts';
-import { fillRows } from '../model/table.ts';
+import { columnOf, fillRows, tableText } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 import { BulkDialog } from './bulk.tsx';
 import type { BulkStart } from './bulk.tsx';
-import { IconButton } from './controls.tsx';
+import { IconButton, Notify } from './controls.tsx';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { PassageEditor, PassageTabs } from './passages.tsx';
 import { Field, Questions, rowRange } from './questions.tsx';
-import { sections, tabsOf } from './sections.ts';
+import { nextPosition, positionLabel, sections, tabsOf } from './sections.ts';
 import type { Change, Focus, Position } from './sections.ts';
 
 const metaLabels: [keyof Meta, string, string?][] = [
@@ -48,10 +49,15 @@ interface Props {
   openMenu: () => void;
   onFocus: (field: Focus) => void;
   issues: Issues;
+  check: () => void;
+  children?: ComponentChildren;
 }
 
-export function Editor({ paper, fonts, change, position: { section, tab }, go, openMenu, onFocus, issues }: Props) {
+export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, issues, check, children }: Props) {
+  const { section, tab } = position;
   const [bulk, setBulk] = useState<BulkStart | null>(null);
+  const notify = useContext(Notify);
+  const next = nextPosition(position, paper);
   const { title } = sections[section];
   const points = section === 'passages' ? passageCounts(paper).points : sections[section].points;
   const switchTab = (tab: number) => go({ section, tab });
@@ -65,9 +71,18 @@ export function Editor({ paper, fonts, change, position: { section, tab }, go, o
         <IconButton label="大問一覧" class="open-nav" onClick={openMenu}><PanelLeft /></IconButton>
         <h1>{title}</h1>
         {points > 0 && <span class="points">{points}点</span>}
-        {name && <button class="button bulk-button" onClick={() => setBulk({ name, index: rowRange(name, tab, paper).from })}>
-          <ClipboardList />一括入力
-        </button>}
+        {name && <div class="table-tools">
+          <IconButton label="表をコピー" data-tip="表計算ソフト用にコピー" onClick={async () => {
+            const { from, to } = rowRange(name, tab, paper);
+            try {
+              await navigator.clipboard.writeText(tableText(paper, name, from, to));
+              notify(`${to - from}問をコピーしました。表計算ソフトや「一括入力」に貼り付けられます。`);
+            } catch { notify('コピーできませんでした。ブラウザの設定を確認してください。'); }
+          }}><Copy /></IconButton>
+          <button class="button bulk-button" onClick={() => setBulk({ name, index: rowRange(name, tab, paper).from })}>
+            <ClipboardList />一括入力
+          </button>
+        </div>}
       </header>
       {tabs && <div class="editor-tabs" role="group" aria-label={title}>
         {tabs.map(([title, range], i) => (
@@ -75,6 +90,7 @@ export function Editor({ paper, fonts, change, position: { section, tab }, go, o
         ))}
       </div>}
       {section === 'passages' && <PassageTabs {...passageProps} />}
+      {children}
       <div key={section + tab} class="form-scroll" onFocusIn={(e) => {
         if (e.target instanceof HTMLElement) {
           const field = e.target.closest<HTMLElement>('[data-field]')?.dataset.field;
@@ -84,24 +100,25 @@ export function Editor({ paper, fonts, change, position: { section, tab }, go, o
       }} onKeyDown={(e) => {
         if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
         if (e.target.closest('dialog')) return;
-        const fields = [...e.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')];
+        const fields = [...e.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>('input, textarea, .next-section')];
         const next = fields[fields.indexOf(e.target) + 1];
         if (next) {
           e.preventDefault();
           next.focus();
-          next.select();
+          if (!(next instanceof HTMLButtonElement)) next.select();
         }
       }} onPaste={(e) => {
         if (!name || !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) return;
         const field = e.target.closest<HTMLElement>('.question-row');
-        if (!field || e.target !== field.querySelector('input,textarea')) return;
+        const column = columnOf(name, e.target.name);
+        if (!field || column < 0) return;
         const value = e.clipboardData?.getData('text/plain');
         if (!value?.trim()) return;
         const index = Number(field.dataset.field?.split('.').at(-1));
         if (parseRows(value)) {
           e.preventDefault();
-          setBulk({ name, index, value });
-        } else if (e.target.value && e.target.selectionStart === 0 && e.target.selectionEnd === e.target.value.length
+          setBulk({ name, index, column, value });
+        } else if (!column && e.target.value && e.target.selectionStart === 0 && e.target.selectionEnd === e.target.value.length
           && value.trim() !== e.target.value) {
           e.preventDefault();
           change((p) => fillRows(p, name, index, [[value.trim()]]));
@@ -110,6 +127,15 @@ export function Editor({ paper, fonts, change, position: { section, tab }, go, o
         {section === 'meta' && <Cover paper={paper} change={change} issues={issues} />}
         {section === 'passages' && <PassageEditor {...passageProps} />}
         {name && <Questions {...{ name, tab, paper, change, issues, fonts }} />}
+        <button class="button next-section" onClick={(e) => {
+          if (!next) return check();
+          go(next);
+          const byKeyboard = !e.detail;
+          if (byKeyboard) requestAnimationFrame(() => document.querySelector<HTMLElement>('.form-scroll :is(input, textarea)')?.focus());
+        }}>
+          {next ? <><span class="label">次へ：{positionLabel(next, paper)}</span><ArrowRight /></>
+            : <><ListChecks /><span class="label">入力チェックを開く</span></>}
+        </button>
       </div>
       {bulk && <BulkDialog start={bulk} paper={paper} change={change} close={() => setBulk(null)} />}
     </section>

@@ -126,7 +126,7 @@ export function ChoiceTools(props: Props) {
   const choices = boxChoices(paper, name);
   const disabled = choices.length < 2;
   return (
-    <div class="choice-tools">
+    <div class="choice-tools" data-field={`${name}.order`}>
       <div class="row-heading">
         <h3>選択肢</h3>
         <button class="text-tool" disabled={disabled} onClick={() => {

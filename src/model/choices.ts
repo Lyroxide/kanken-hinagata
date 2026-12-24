@@ -20,7 +20,13 @@ export interface BoxChoice {
 
 export const choiceKey = ({ ref, variant }: BoxChoice) => variant ? `${ref}:${variant}` : ref;
 
-function readingsOf(paper: Paper, name: Exclude<ChoiceBox, 'yojiImi'>): BoxChoice[] {
+export function boxEntries(paper: Paper, name: ChoiceBox): BoxChoice[] {
+  if (name === 'yojiImi') {
+    const { items, dummies } = paper.yojiImi;
+    const choices = (list: YojiChoice[], path: string) =>
+      list.flatMap(({ word, half }, i) => alternatives(word).slice(0, 1).map((shown) => ({ word: shown, half, ref: `yojiImi.${path}.${i}` })));
+    return [...choices(items, 'items'), ...choices(dummies, 'dummies')];
+  }
   const { items, dummies } = paper[name]!;
   const shown: BoxChoice[] = [];
   const add = (readings: string[], ref: string) => readings.forEach((word, variant) => {
@@ -28,7 +34,7 @@ function readingsOf(paper: Paper, name: Exclude<ChoiceBox, 'yojiImi'>): BoxChoic
   });
   items.forEach((item, i) => add(choiceReadings(item), `${name}.items.${i}`));
   dummies.forEach((reading, i) => add(choiceReadings({ reading }), `${name}.dummies.${i}`));
-  return shown.sort((a, b) => gojuon.compare(a.word, b.word));
+  return shown;
 }
 
 function hash(text: string): number {
@@ -40,17 +46,15 @@ function hash(text: string): number {
 }
 
 function yojiImiChoices(paper: Paper): BoxChoice[] {
-  const { items, dummies, seed } = paper.yojiImi;
-  const choices = (list: YojiChoice[], name: string) =>
-    list.flatMap(({ word, half }, i) => alternatives(word).slice(0, 1).map((shown) => ({ word: shown, half, ref: `yojiImi.${name}.${i}` })));
-  return [...choices(items, 'items'), ...choices(dummies, 'dummies')]
-    .map((choice) => ({ choice, key: hash(`${seed}/${choice.word}`) }))
+  return boxEntries(paper, 'yojiImi')
+    .map((choice) => ({ choice, key: hash(`${paper.yojiImi.seed}/${choice.word}`) }))
     .sort((a, b) => a.key - b.key)
     .map(({ choice }) => choice);
 }
 
 export function boxChoices(paper: Paper, name: ChoiceBox): BoxChoice[] {
-  const choices = name === 'yojiImi' ? yojiImiChoices(paper) : readingsOf(paper, name);
+  const choices = name === 'yojiImi' ? yojiImiChoices(paper)
+    : boxEntries(paper, name).sort((a, b) => gojuon.compare(a.word, b.word));
   const { order } = paper[name]!;
   if (order?.length) {
     const ranks = new Map(order.map((key, i) => [key, i]));

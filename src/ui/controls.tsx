@@ -1,11 +1,19 @@
 import { X } from 'lucide-preact';
+import { createContext } from 'preact';
 import type { ComponentChildren, JSX } from 'preact';
 import { useEffect, useId, useRef } from 'preact/hooks';
 
-type IconProps = JSX.IntrinsicElements['button'] & { label: string; children: ComponentChildren };
+export const Notify = createContext<(message: string) => void>(() => {});
 
-export function IconButton({ label, children, class: name = '', ...props }: IconProps) {
-  return <button type="button" class={`icon-button ${name}`} aria-label={label} data-tip={label} {...props}>{children}</button>;
+const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+export const shortcut = (keys: string) => apple ? keys.replace('Ctrl+', '⌘').replace('Shift+', '⇧') : keys;
+export const withKeys = (text: string, keys: string) => `${text}（${shortcut(keys)}）`;
+
+type IconProps = JSX.IntrinsicElements['button'] & { label: string; keys?: string; children: ComponentChildren };
+
+export function IconButton({ label, keys, children, class: name = '', ...props }: IconProps) {
+  return <button type="button" class={`icon-button ${name}`} aria-label={label} data-tip={keys ? withKeys(label, keys) : label}
+    {...props}>{children}</button>;
 }
 
 interface DialogProps {

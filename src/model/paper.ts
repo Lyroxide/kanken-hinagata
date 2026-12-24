@@ -102,6 +102,8 @@ interface ChoiceGroup<T, Extra = string> {
 
 export type Level = '1' | 'jun1';
 
+export type ConfirmKey = string;
+
 export interface Paper {
   version: 1;
   level?: 'jun1';
@@ -120,6 +122,7 @@ export interface Paper {
   hyogai?: Question[];
   kyotsu?: ChoiceGroup<KyotsuItem>;
   goji?: GojiItem[];
+  confirmed?: ConfirmKey[];
 }
 
 export interface Jun1Paper extends Paper {
@@ -158,6 +161,8 @@ export const COUNTS = {
   goji: 5,
   jun1PassageKaki: 5,
 } as const;
+
+export const MAX_PASSAGES = 6;
 
 export const passageKakiCount = (paper: Paper) => isJun1(paper) ? COUNTS.jun1PassageKaki : COUNTS.passageKaki;
 

@@ -1,5 +1,6 @@
 import { boxChoices, graphemes, yojiBlank } from '../model/choices.ts';
-import { alternatives, parseQuestion } from '../model/markup.ts';
+import { homophones } from '../model/homophones.ts';
+import { alternatives } from '../model/markup.ts';
 import type { Level, Paper } from '../model/paper.ts';
 import { choiceBox } from './choice-box.ts';
 import { numbered, questionBand } from './questions.ts';
@@ -9,18 +10,7 @@ import { textCells } from './text.ts';
 export function braceHomophones(
   s: Sheet, prompts: string[], columns: { first: number; last: number }[], { y, before }: { y: number; before: number },
 ) {
-  const marks = prompts.map((text) => {
-    const marked = parseQuestion(text, 'kaki').filter((part) => part.kind === 'mark');
-    const readings = new Set(marked.map((part) => part.text.trim().normalize('NFKC')));
-    const [kana] = readings;
-    return readings.size === 1 && /^[ァ-ヺー]+$/.test(kana) ? kana : undefined;
-  });
-  for (let start = 0; start < marks.length;) {
-    let end = start;
-    while (marks[start] && marks[end + 1] === marks[start]) end++;
-    if (end > start) brace(s, columns[end].last - 4.8, columns[start].first + before, y);
-    start = end + 1;
-  }
+  for (const { start, end } of homophones(prompts)) brace(s, columns[end].last - 4.8, columns[start].first + before, y);
 }
 
 export function brace(s: Sheet, left: number, right: number, y: number) {

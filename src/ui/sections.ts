@@ -1,6 +1,8 @@
 import { createContext } from 'preact';
+import { kanaNumbers } from '../model/answers.ts';
 import { sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
+import { fieldName } from '../model/kanji.ts';
 import { isJun1, levelOf } from '../model/paper.ts';
 import type { Level, Paper } from '../model/paper.ts';
 import { rowRef, rowsOf } from '../model/table.ts';
@@ -56,6 +58,13 @@ export function locate(ref: string, paper: Paper): Position {
   return { section, tab: second ? 1 : 0 };
 }
 
+const tabsShareChoices = (section: Section) => section === 'tairui';
+
+export function isShown(ref: string, position: Position, paper: Paper) {
+  const { section, tab } = locate(ref, paper);
+  return section === position.section && (tab === position.tab || (tabsShareChoices(section) && !ref.includes('items')));
+}
+
 const tablesIn = (section: Section): Table[] =>
   section === 'yoji' ? ['yojiKaki', 'yojiImi'] : section === 'meta' || section === 'passages' ? [] : [section];
 
@@ -86,6 +95,29 @@ export function fieldLabel(ref: string) {
   if (name === 'meta') return '基本情報';
   if (name === 'passages') return `文章${String.fromCharCode(65 + Number(kind))}`;
   if (kind === 'dummies') return '追加の選択肢';
+  if (kind === 'order') return '選択肢の順番';
+  if (name === 'onkun') return kanaNumbers[Number(kind)];
   const prefix = name === 'yojiKaki' ? '問1の' : name === 'yojiImi' ? '問2の' : '';
   return `${prefix}${Number(index ?? kind) + 1}番`;
+}
+
+export function placeLabel(ref: string) {
+  const section = sectionFor(ref);
+  return section === 'meta' ? fieldName(ref.split('.')[1]) : section === 'passages' ? fieldLabel(ref)
+    : `${sections[section].title}　${fieldLabel(ref)}`;
+}
+
+export function nextPosition({ section, tab }: Position, paper: Paper): Position | undefined {
+  const tabs = section === 'passages' ? paper.passages.length : tabsOf(section, paper)?.length ?? 1;
+  if (tab + 1 < tabs) return { section, tab: tab + 1 };
+  const order: Section[] = ['meta', ...sectionsOf(paper)];
+  const next = order[order.indexOf(section) + 1];
+  return next && { section: next, tab: 0 };
+}
+
+export function positionLabel({ section, tab }: Position, paper: Paper) {
+  if (section === 'passages') return fieldLabel(`passages.${tab}`);
+  const [name, range] = tabsOf(section, paper)?.[tab] ?? [];
+  if (!name) return sections[section].title;
+  return section === 'yoji' ? `${sections[section].title} ${name}` : `${name}（${range}）`;
 }

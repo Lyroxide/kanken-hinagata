@@ -1,17 +1,19 @@
 import { splitInlineAnswer, splitInlineCorrection } from './edit.ts';
-import { importMarkdown, isMarkdownPaper, MAX_PASSAGES } from './markdown.ts';
-import type { Imported } from './markdown.ts';
-import { choiceBoxesOf, COUNTS, defaultTitle, emptyPaper, isJun1 } from './paper.ts';
+import { choiceBoxesOf, COUNTS, defaultTitle, emptyPaper, isJun1, MAX_PASSAGES } from './paper.ts';
 import type { Paper, YojiChoice } from './paper.ts';
 
 export const MAX_DUMMIES = 10;
+
+export interface Imported {
+  paper: Paper;
+  notices: string[];
+}
 
 export const serialize = (paper: Paper): string => `${JSON.stringify(paper, null, 2)}\n`;
 
 export function parseFile(text: string): Imported {
   const source = text.replace(/^\uFEFF/, '').trim();
   if (source.startsWith('{')) return fromJson(source);
-  if (isMarkdownPaper(source)) return importMarkdown(source);
   throw new Error(source ? 'このファイルは模試のデータではないようです。このサイトで保存したファイルを選んでください。' : 'ファイルの中身が空です。');
 }
 
@@ -74,6 +76,12 @@ function normalise(raw: Record<string, unknown>): Imported {
     }
     if (!Array.isArray(order) || order.length !== keep.size) lost = true;
     if (keep.size) paper[name]!.order = [...keep];
+  }
+  if (raw.confirmed !== undefined) {
+    const entries = Array.isArray(raw.confirmed) ? raw.confirmed : [];
+    const keep = [...new Set(entries.filter((key) => typeof key === 'string'))];
+    if (!Array.isArray(raw.confirmed) || keep.length !== entries.length) lost = true;
+    if (keep.length) paper.confirmed = keep;
   }
   // Native textareas use LF offsets even for a file written on Windows.
   for (const passage of paper.passages) {

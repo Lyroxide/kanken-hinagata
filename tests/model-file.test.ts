@@ -60,13 +60,17 @@ test('fields that are wrong or too many are dropped with a notice', () => {
   expect(notices).toHaveLength(1);
 });
 
-test('Markdown is recognised', () => {
-  expect(parseFile('# 試作\n\n## 熟字訓\n土産（みやげ）').paper.jukujikun[0]).toEqual({ word: '土産', reading: 'みやげ' });
-  expect(parseFile('# 庭の記\n\n庭の【スミ｜隅】。').paper.passages[0].body).toBe('庭の【スミ｜隅】。');
+test('confirmed warnings are kept with the paper', () => {
+  const paper = { ...titled('試作'), confirmed: ['yomi.0 あ', 'kaki.1,yomi.0 い'] };
+  expect(parseFile(serialize(paper))).toEqual({ paper, notices: [] });
+  const { paper: read, notices } = parseFile('{"meta":{},"confirmed":["yomi.0 あ","yomi.0 あ",3]}');
+  expect(read.confirmed).toEqual(['yomi.0 あ']);
+  expect(notices).toHaveLength(1);
+  expect(parseFile('{"meta":{},"confirmed":[]}')).toEqual({ paper: emptyPaper(), notices: [] });
 });
 
 test('anything else is refused with a message for the user', () => {
-  for (const text of ['', '買い物の一覧', '# 日記\n\n今日は晴れ。', '{"name":"other"}']) expect(() => parseFile(text), text).toThrow(/模試のデータではない|空です/);
+  for (const text of ['', '買い物の一覧', '# 試作\n\n## 熟字訓\n土産（みやげ）', '{"name":"other"}']) expect(() => parseFile(text), text).toThrow(/模試のデータではない|空です/);
   expect(() => parseFile('{"meta":')).toThrow(/壊れている/);
 });
 

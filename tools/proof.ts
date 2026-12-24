@@ -1,6 +1,6 @@
 /**
  * Local print proof: node tools/proof.ts [--paper B4|A4] [--details] [--strict] FOLDER|PAPER ...
- * Search folders for mock-paper Markdown; explicit files may also be editor JSON.
+ * Search folders for papers saved by the editor (JSON).
  * Outputs stay in memory. Only --details prints paths and field references, never question text.
  * Fail on broken or clipped pages. --strict also rejects incomplete papers, warnings and substitutions.
  */

@@ -1,6 +1,6 @@
 import { splitInlineAnswer, splitInlineCorrection } from './edit.ts';
 import { hasChoices } from './paper.ts';
-import type { Paper } from './paper.ts';
+import type { Paper, YojiChoice } from './paper.ts';
 
 export const headings = {
   yomi: ['問題文', '読み'],
@@ -19,13 +19,42 @@ export const headings = {
 
 export type Table = keyof typeof headings;
 
+const columns: Record<Table, string[]> = {
+  yomi: ['text', 'answer'],
+  kaki: ['text', 'answer'],
+  goi: ['meaning', 'answer', 'reading'],
+  yojiKaki: ['word', 'reading'],
+  yojiImi: ['meaning', 'word', 'reading', 'half'],
+  jukujikun: ['word', 'reading'],
+  onkun: ['jukugo', 'on', 'kunWord', 'kun'],
+  tairui: ['word', 'answer', 'reading'],
+  koji: ['text', 'answer'],
+  hyogai: ['text', 'answer'],
+  kyotsu: ['first', 'second', 'answer', 'reading'],
+  goji: ['text', 'wrong', 'right'],
+};
+
+export const tables = Object.keys(headings) as Table[];
+export const columnOf = (name: Table, field: string) => columns[name].indexOf(field);
+export const columnsOf = (name: Table, row: object) =>
+  columns[name].map((field): [string, string] => [field, (row as Record<string, string>)[field]]);
+
 export function rowsOf(paper: Paper, name: Table) {
   const group = paper[name] ?? [];
   return Array.isArray(group) ? group : group.items;
 }
 
+export function dummiesOf(paper: Paper, name: Table): (string | YojiChoice)[] {
+  return hasChoices(name) ? paper[name]?.dummies ?? [] : [];
+}
+
 export const rowRef = (name: Table, i: number) =>
   hasChoices(name) ? `${name}.items.${i}` : `${name}.${i}`;
+
+export function cellsOf(paper: Paper, name: Table, from: number, to: number): string[][] {
+  return rowsOf(paper, name).slice(from, to).map((row) => columnsOf(name, row)
+    .map(([field, value]) => field === 'half' ? (value === 'first' ? '前半' : '後半') : value));
+}
 
 export function fillRows(paper: Paper, name: Table, offset: number, rows: string[][]) {
   const limit = rowsOf(paper, name).length;
@@ -102,21 +131,32 @@ export function fillRows(paper: Paper, name: Table, offset: number, rows: string
   });
 }
 
+export function fillColumns(paper: Paper, name: Table, offset: number, column: number, rows: string[][]) {
+  cellsOf(paper, name, offset, offset + rows.length).forEach((existing, i) => {
+    const pasted = rows[i];
+    if (pasted.some(Boolean)) fillRows(paper, name, offset + i, [existing.toSpliced(column, pasted.length, ...pasted)]);
+  });
+}
+
 export function previewRows(paper: Paper, name: Table, offset: number, rows: string[][]): string[][] {
   const copy = structuredClone(paper);
   fillRows(copy, name, offset, rows);
-  const end = offset + rows.length;
-  switch (name) {
-    case 'yomi': case 'kaki': case 'koji': case 'hyogai':
-      return copy[name]!.slice(offset, end).map((q) => [q.text, q.answer]);
-    case 'goi': return copy.goi.items.slice(offset, end).map((q) => [q.meaning, q.answer, q.reading]);
-    case 'yojiKaki': return copy.yojiKaki.items.slice(offset, end).map((q) => [q.word, q.reading]);
-    case 'yojiImi': return copy.yojiImi.items.slice(offset, end)
-      .map((q) => [q.meaning, q.word, q.reading, q.half === 'first' ? '前半' : '後半']);
-    case 'jukujikun': return copy.jukujikun.slice(offset, end).map((q) => [q.word, q.reading]);
-    case 'onkun': return copy.onkun.slice(offset, end).map((q) => [q.jukugo, q.on, q.kunWord, q.kun]);
-    case 'tairui': return copy.tairui.items.slice(offset, end).map((q) => [q.word, q.answer, q.reading]);
-    case 'kyotsu': return copy.kyotsu!.items.slice(offset, end).map((q) => [q.first, q.second, q.answer, q.reading]);
-    case 'goji': return copy.goji!.slice(offset, end).map((q) => [q.text, q.wrong, q.right]);
-  }
+  return cellsOf(copy, name, offset, offset + rows.length);
+}
+
+export function previewColumns(paper: Paper, name: Table, offset: number, column: number, rows: string[][]): string[][] {
+  const copy = structuredClone(paper);
+  fillColumns(copy, name, offset, column, rows);
+  return cellsOf(copy, name, offset, offset + rows.length);
+}
+
+export function overwrites(paper: Paper, name: Table, offset: number, preview: string[][]): boolean[] {
+  const existing = cellsOf(paper, name, offset, offset + preview.length);
+  return existing.map((cells, row) =>
+    cells.some((cell, i) => cell.trim() && columns[name][i] !== 'half' && cell !== preview[row][i]));
+}
+
+export function tableText(paper: Paper, name: Table, from: number, to: number): string {
+  const quoted = (cell: string) => /["\t\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+  return cellsOf(paper, name, from, to).map((cells, i) => [String(from + i + 1), ...cells.map(quoted)].join('\t')).join('\n');
 }

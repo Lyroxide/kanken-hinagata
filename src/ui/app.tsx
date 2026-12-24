@@ -1,66 +1,38 @@
 import {
-  Check, ChevronRight, CircleAlert, CircleCheck, CircleQuestionMark, Download, Eye, FilePenLine, ListChecks, PanelLeft,
-  Pencil, Redo2, Replace, Settings2, Undo2, X,
+  Check, CircleAlert, CircleCheck, CircleQuestionMark, CircleX, Download, Eye, FilePenLine, ListChecks, PanelLeft,
+  Pencil, Redo2, Search, Settings2, Undo2, X,
 } from 'lucide-preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { changedRefs } from '../model/changes.ts';
 import { checkPaper, progress, sectionFor } from '../model/check.ts';
-import type { Problem, Section } from '../model/check.ts';
+import type { Section } from '../model/check.ts';
+import { setConfirmed, unconfirmed } from '../model/confirm.ts';
 import { levelName, levelOf } from '../model/paper.ts';
-import { convertVariant, isVariant } from '../model/variants.ts';
+import type { Paper } from '../model/paper.ts';
+import { convertVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
 import type { PaperSize } from '../render/pdf.ts';
-import { Dialog, IconButton, Segments } from './controls.tsx';
+import { Dialog, IconButton, Notify, withKeys } from './controls.tsx';
 import { Editor } from './editor.tsx';
 import { ExportDialog, Files, saveFile } from './files.tsx';
 import { Guide } from './guide.tsx';
-import { AskToConvert, issuesByRef, JumpToPlace, KanjiComparison, OverlapWarning, selectField } from './issues.tsx';
+import { AskToConvert, ConfirmIssue, issuesByRef, JumpToPlace, selectField } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
 import { Preview } from './preview.tsx';
 import { useProof } from './proof.ts';
-import { firstPosition, locate, numerals, pageFor, PaperLevel, sections, sectionsOf } from './sections.ts';
+import { Review, reviewStart, ReviewSteps } from './review.tsx';
+import type { ReviewPlace, Visit } from './review.tsx';
+import { SearchDialog } from './search.tsx';
+import { firstPosition, isShown, locate, numerals, pageFor, PaperLevel, placeLabel, sections, sectionsOf } from './sections.ts';
 import type { Focus, Position } from './sections.ts';
 import { VariantDialog } from './variants.tsx';
 import { useWorkspace } from './workspace.ts';
 
-type Modal = 'check' | 'export' | 'guide' | { title: string; messages: string[] } | { asked?: Variant };
+type Modal = 'check' | 'export' | 'guide' | 'search' | { title: string; messages: string[] } | { asked?: Variant };
 
-const categories = { all: 'すべて', missing: '未入力', repeat: '重複', clue: 'ヒント', kanji: '漢字', warning: 'その他' };
-function category(p: Problem) {
-  if (p.overlap) return p.overlap.kind === 'clue' ? 'clue' : 'repeat';
-  return p.kanji ? 'kanji' : p.level;
-}
-
-function Review({ problems, close, jump, convert }: {
-  problems: Problem[]; close: () => void; jump: (problem: Problem) => void; convert: () => void;
-}) {
-  const [filter, setFilter] = useState('all');
-  const list = (key: string) => key === 'all' ? problems : problems.filter((p) => category(p) === key);
-  const shown = list(filter);
-  return (
-    <Dialog title="入力チェック" class="review" onClose={close}>
-      {!problems.length ? <div class="all-good"><CircleCheck />未入力・要確認の項目はありません。</div> : <>
-        <div class="review-count">
-          <Segments label="チェック項目" value={filter} onChange={setFilter}
-            options={Object.entries(categories).map(([key, label]) => [key, `${label} ${list(key).length}`])} />
-        </div>
-        <div key={filter} class="review-items">
-          {!shown.length && <p class="all-good">該当する項目はありません。</p>}
-          {filter === 'kanji' && shown.some(isVariant) && <div class="review-tools">
-            <button class="button" onClick={convert}><Replace /><span class="label">標準字体に変換</span></button>
-          </div>}
-          {shown.map((p) => p.overlap ? <OverlapWarning issue={p.overlap} /> : (
-            <div class="review-entry">
-              <button class="review-target" onClick={() => jump(p)}>
-                <span class={p.blocksPrint ? 'error' : p.level}>{p.blocksPrint && '要修正 · '}{sections[p.section].title}</span>
-                <span>{p.message}</span><ChevronRight />
-              </button>
-              {filter === 'kanji' && p.kanji && <KanjiComparison issue={p.kanji} />}
-            </div>
-          ))}
-        </div>
-      </>}
-    </Dialog>
-  );
+function sameContent(a: Paper, b: Paper) {
+  const content = (paper: Paper) => JSON.stringify({ ...paper, confirmed: undefined });
+  return a === b || content(a) === content(b);
 }
 
 export function App() {
@@ -75,9 +47,16 @@ export function App() {
   const [menu, setMenu] = useState(false);
   const [expanded, expand] = useState(false);
   const [previewing, showPreview] = useState(false);
-  const problems = useMemo(() => state.proof?.paper === paper ? state.proof.problems : checkPaper(paper), [state.proof, paper]);
+  const [review, setReview] = useState<ReviewPlace>(reviewStart);
+  const [toast, setToast] = useState<{ message: string } | null>(null);
+  const query = useRef('');
+  const allProblems = useMemo(() => state.proof && sameContent(state.proof.paper, paper) ? state.proof.problems : checkPaper(paper),
+    [state.proof, paper]);
+  const lastProofProblems = state.proof?.problems ?? allProblems;
+  const problems = useMemo(() => unconfirmed(paper, allProblems), [paper, allProblems]);
   const issues = useMemo(() => issuesByRef(problems), [problems]);
   const warned = new Set([...issues.keys()].map(sectionFor));
+  const blocked = new Set(problems.filter((p) => p.blocksPrint).map((p) => p.section));
   const counts = useMemo(() => progress(paper, problems), [paper, problems]);
   const sectionKeys = sectionsOf(paper);
   const done = sectionKeys.reduce((n, name) => n + counts[name].done, 0);
@@ -87,6 +66,7 @@ export function App() {
   const active = position.section === 'passages' ? { ...position, tab: Math.min(position.tab, paper.passages.length - 1) } : position;
   const close = () => setModal(null);
   const check = () => setModal('check');
+  const notify = (message: string) => setToast({ message });
 
   const go = (pos: Position) => {
     setPosition(pos);
@@ -95,6 +75,11 @@ export function App() {
     setMenu(false);
     setSelected(null);
     setPage((current) => current === 2 ? 2 : pageFor(pos.section, paper));
+  };
+  const visit: Visit = (problem, range) => {
+    setReview((place) => ({ ...place, current: problem }));
+    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji } : problem.overlap?.places[0]);
+    jump(place?.ref ?? problem.ref, undefined, place);
   };
   const jump = (ref: string, answer?: number, issue?: FieldRange) => {
     close();
@@ -116,6 +101,39 @@ export function App() {
     if (page !== 2) setPage(pageFor(active.section, paper));
   };
 
+  const reveal = (now: Paper | undefined, done: string) => {
+    if (!now) return;
+    const refs = changedRefs(paper, now);
+    if (!refs.length) return notify(`「確認済み」の変更を${done}`);
+    const ref = refs.find((ref) => isShown(ref, active, now)) ?? refs[0];
+    const elsewhere = !isShown(ref, active, now);
+    if (elsewhere) {
+      const pos = locate(ref, now);
+      setPosition(pos);
+      setPage((current) => current === 2 ? 2 : pageFor(pos.section, now));
+      notify(`${placeLabel(ref)}を${done}`);
+    }
+    setSelected({ ref });
+    requestAnimationFrame(() => {
+      const field = document.querySelector(`[data-field="${ref}"]`);
+      if (elsewhere || !ref.startsWith('passages.')) field?.scrollIntoView({ block: elsewhere ? 'center' : 'nearest' });
+    });
+  };
+  const goBack = () => reveal(undo(), '元に戻しました。');
+  const goForward = () => reveal(redo(), 'やり直しました。');
+  const search = () => {
+    const el = document.activeElement;
+    const selection = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+      ? el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : '';
+    if (selection.trim() && selection.length <= 20 && !selection.includes('\n')) query.current = selection;
+    setModal('search');
+  };
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
   useEffect(() => { document.title = `${title} | 漢検${level} 模試メーカー`; }, [title, level]);
   useEffect(() => {
     const command = (e: KeyboardEvent) => {
@@ -128,14 +146,15 @@ export function App() {
       if (!e.metaKey && !e.ctrlKey) return;
       switch (e.key.toLowerCase()) {
         case 's': e.preventDefault(); saveFile(paper); break;
-        case 'z': e.preventDefault(); if (e.shiftKey) redo(); else undo(); break;
-        case 'y': e.preventDefault(); redo(); break;
+        case 'z': e.preventDefault(); if (e.shiftKey) goForward(); else goBack(); break;
+        case 'y': e.preventDefault(); goForward(); break;
         case 'p': e.preventDefault(); setModal('export'); break;
+        case 'k': case 'f': if (!e.shiftKey) { e.preventDefault(); search(); } break;
       }
     };
     window.addEventListener('keydown', command);
     return () => window.removeEventListener('keydown', command);
-  }, [paper]);
+  });
 
   const convert = (variants: Variant[]) => {
     change((p) => variants.forEach((variant) => convertVariant(p, variant)));
@@ -146,7 +165,9 @@ export function App() {
   };
 
   const navigate = (name: Section) => go({ section: name, tab: 0 });
-  return <PaperLevel.Provider value={levelOf(paper)}><AskToConvert.Provider value={(asked) => setModal({ asked })}><JumpToPlace.Provider value={(place) => jump(place.ref, undefined, place)}>
+  return <PaperLevel.Provider value={levelOf(paper)}><AskToConvert.Provider value={(asked) => setModal({ asked })}>
+  <JumpToPlace.Provider value={(place) => jump(place.ref, undefined, place)}><Notify.Provider value={notify}>
+  <ConfirmIssue.Provider value={(problem, confirmed) => change((p) => setConfirmed(p, problem, confirmed))}>
     <div class={`application${menu ? ' menu-open' : ''}${previewing ? ' previewing' : ''}`}>
       <header class="app-header">
         <div class="brand">
@@ -155,25 +176,27 @@ export function App() {
         </div>
         <span class="divider" />
         <button class="document-title" title="基本情報を編集" onClick={() => jump('meta.title')}>
-          <span>{title}</span><Pencil />
+          <span>{title}</span><small>漢検{level}</small><Pencil />
         </button>
         {saved ? <span class="save-state" title="このブラウザに自動保存"><Check />{workspace.forked ? '別の下書きに保存済み' : '保存済み'}</span>
           : <button class="save-state error" title="編集データを保存（JSON）" onClick={() => saveFile(paper)}>
             <CircleAlert />{workspace.status === 'changed' ? '別タブで変更' : '未保存'}
           </button>}
         <div class="app-actions">
+          <IconButton label="検索" keys="Ctrl+K" class="search-button" aria-haspopup="dialog" onClick={search}><Search /></IconButton>
           <IconButton label="使い方" aria-haspopup="dialog" onClick={() => setModal('guide')}><CircleQuestionMark /></IconButton>
           <div class="history">
-            <IconButton label="元に戻す" onClick={undo} disabled={!workspace.canUndo}><Undo2 /></IconButton>
-            <IconButton label="やり直す" onClick={redo} disabled={!workspace.canRedo}><Redo2 /></IconButton>
+            <IconButton label="元に戻す" keys="Ctrl+Z" onClick={goBack} disabled={!workspace.canUndo}><Undo2 /></IconButton>
+            <IconButton label="やり直す" keys="Ctrl+Shift+Z" onClick={goForward} disabled={!workspace.canRedo}><Redo2 /></IconButton>
           </div>
           <span class="divider" />
           <Files workspace={workspace} loaded={(loadedPaper) => {
             const pos = firstPosition(loadedPaper);
             go(pos);
             setPage(pageFor(pos.section, loadedPaper));
+            setReview(reviewStart);
           }} report={(title, messages) => setModal({ title, messages })} />
-          <button class="button primary export-button" onClick={() => setModal('export')}><Download /><span class="label">PDF出力</span></button>
+          <button class="button primary export-button" title={withKeys('PDF出力', 'Ctrl+P')} onClick={() => setModal('export')}><Download /><span class="label">PDF出力</span></button>
         </div>
       </header>
       <main>
@@ -183,19 +206,25 @@ export function App() {
           <nav aria-label="編集メニュー">
             <button class="basic" onClick={() => navigate('meta')} aria-current={active.section === 'meta' ? 'page' : undefined}>
               <Settings2 /><span class="label">基本情報</span>
-              {(warned.has('meta') || !counts.meta.done) && <span class="completion"><CircleAlert class="warning" /></span>}
+              {blocked.has('meta') ? <span class="completion" title="印刷できない項目があります"><CircleX class="blocked" /></span>
+                : (warned.has('meta') || !counts.meta.done) && <span class="completion"><CircleAlert class="warning" /></span>}
             </button>
             <h2>大問</h2>
             {sectionKeys.map((name, i) => {
               const count = counts[name];
               const warning = warned.has(name);
               const complete = !warning && count.done === count.total && !problems.some((p) => p.section === name);
+              const left = count.total - count.done;
+              const state = [left ? `残り${left}問（${count.done} / ${count.total} 入力済み）` : `${count.total}問すべて入力済み`,
+                blocked.has(name) ? '印刷できない項目があります' : !complete && (warning || !left) && '確認する項目があります'].filter(Boolean).join('。');
               return (
                 <button class="section-link" key={name} onClick={() => navigate(name)}
                   aria-current={name === active.section ? 'page' : undefined}>
                   <span class="numeral">{numerals[i]}</span>{sections[name].title}
-                  <span class="completion" title={`${count.done} / ${count.total}`}>
-                    {complete ? <Check /> : warning || count.total === count.done ? <CircleAlert class="warning" /> : count.total - count.done}
+                  <span class="completion" title={state}>
+                    {complete ? <Check /> : blocked.has(name) ? <CircleX class="blocked" />
+                      : (warning || !left) && <CircleAlert class="warning" />}
+                    {left > 0 && <span>{left}</span>}
                   </span>
                 </button>
               );
@@ -206,26 +235,36 @@ export function App() {
             <progress max={total} value={done} aria-label="入力状況" />
             <button onClick={check} class="check-button">
               <ListChecks /><span class="label">入力チェック</span>
-              {problems.length > 0 ? <small>{problems.length}</small> : <CircleCheck class="complete" />}
+              {problems.length > 0 ? <small class={blocked.size ? 'blocked' : ''}>{problems.length}</small> : <CircleCheck class="complete" />}
             </button>
           </div>
         </aside>
         <Editor key={workspace.editorKey} paper={paper} change={change} position={active} go={go}
-          openMenu={() => setMenu(true)} onFocus={focus} issues={issues} fonts={state.proof?.fonts} />
+          openMenu={() => setMenu(true)} onFocus={focus} issues={issues} fonts={state.proof?.fonts} check={check}>
+          <ReviewSteps allProblems={lastProofProblems} paper={paper} place={review} visit={visit} open={check}
+            close={() => setReview((place) => ({ ...place, current: null }))} />
+        </Editor>
         <Preview {...{ ...state, page, setPage, selected, jump, size, setSize, expanded, expand }} />
       </main>
       <nav class="mobile-nav" aria-label="表示切替">
         <button onClick={() => setMenu(true)}><PanelLeft /><span class="label">大問</span></button>
+        <button onClick={search}><Search /><span class="label">検索</span></button>
         <button aria-pressed={!previewing} onClick={() => showPreview(false)}><FilePenLine /><span class="label">編集</span></button>
         <button aria-pressed={previewing} onClick={() => showPreview(true)}><Eye /><span class="label">プレビュー</span></button>
       </nav>
       {modal === 'guide' && <Guide close={close} />}
-      {modal === 'check' && <Review problems={problems} close={close} jump={(p) => jump(p.ref, undefined, p.kanji)}
+      {modal === 'search' && <SearchDialog paper={paper} initial={query.current} jump={(ref, range) => jump(ref, undefined, range)}
+        close={(text) => { query.current = text; close(); }} />}
+      {modal === 'check' && <Review allProblems={allProblems} paper={paper} place={review} setPlace={setReview} visit={visit} close={close}
         convert={() => setModal({})} />}
-      {modal === 'export' && <ExportDialog {...{ ...state, size, setSize, close, check }} />}
+      {modal === 'export' && <ExportDialog {...{ ...state, size, setSize, close }} unconfirmedProblems={problems} check={() => {
+        if (blocked.size) setReview((place) => ({ ...place, filter: 'all', scroll: 0 }));
+        check();
+      }} />}
       {modal && typeof modal === 'object' && ('messages' in modal ? <Dialog title={modal.title} onClose={close}>
         <ul class="messages">{modal.messages.map((message) => <li>{message}</li>)}</ul>
       </Dialog> : <VariantDialog problems={problems} preselected={modal.asked} close={close} apply={convert} />)}
+      {toast && <p class="toast" role="status">{toast.message}</p>}
     </div>
-  </JumpToPlace.Provider></AskToConvert.Provider></PaperLevel.Provider>;
+  </ConfirmIssue.Provider></Notify.Provider></JumpToPlace.Provider></AskToConvert.Provider></PaperLevel.Provider>;
 }

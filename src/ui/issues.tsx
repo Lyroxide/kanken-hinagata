@@ -1,5 +1,6 @@
 import { ArrowRight, Check, ChevronRight, CircleAlert, Copy, Lightbulb, Repeat2 } from 'lucide-preact';
 import { createContext } from 'preact';
+import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { Problem } from '../model/check.ts';
 import type { KanjiIssue } from '../model/kanji.ts';
@@ -11,6 +12,7 @@ import { IconButton } from './controls.tsx';
 export type Issues = Map<string, Problem[]>;
 export type FieldRange = Pick<Place, 'field' | 'start' | 'end'>;
 export const JumpToPlace = createContext<(place: Place) => void>(() => {});
+export const ConfirmIssue = createContext<(problem: Problem, confirmed: boolean) => void>(() => {});
 export const AskToConvert = createContext<(variant: Variant) => void>(() => {});
 
 export function issuesByRef(problems: Problem[]): Issues {
@@ -27,7 +29,16 @@ export function issuesByRef(problems: Problem[]): Issues {
   return issues;
 }
 
-export function OverlapWarning({ issue }: { issue: Overlap }) {
+export function ConfirmButton({ problem, compact }: { problem: Problem; compact?: boolean }) {
+  const confirm = useContext(ConfirmIssue);
+  if (!problem.confirmKey) return null;
+  if (compact) return <IconButton class="confirm-issue" label="確認済みにする" onClick={() => confirm(problem, true)}><Check /></IconButton>;
+  return <button type="button" class="text-tool confirm-issue" aria-label="確認済みにする" onClick={() => confirm(problem, true)}>
+    <Check /><span class="label">確認済みにする</span>
+  </button>;
+}
+
+export function OverlapWarning({ issue, children }: { issue: Overlap; children?: ComponentChildren }) {
   const jump = useContext(JumpToPlace);
   const [expanded, setExpanded] = useState(false);
   const link = (place: Place) => (
@@ -45,6 +56,7 @@ export function OverlapWarning({ issue }: { issue: Overlap }) {
           {expanded && <div class="related-fields">{places.slice(3).map(link)}</div>}
         </details>}
       </div>
+      {children}
     </div>
   );
 }
@@ -113,7 +125,8 @@ export function Warnings({ problems }: { problems?: Problem[] }) {
   const [expanded, setExpanded] = useState(false);
   const convert = useContext(AskToConvert);
   if (!problems?.length) return null;
-  const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap} /> : p.kanji ? (
+  const confirm = (p: Problem) => <ConfirmButton problem={p} compact />;
+  const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap}>{confirm(p)}</OverlapWarning> : p.kanji ? (
     <div class="kanji-warning">
       <button type="button" class="kanji-issue" onClick={(e) => {
         const row = e.currentTarget.closest<HTMLElement>('[data-field]');
@@ -123,8 +136,9 @@ export function Warnings({ problems }: { problems?: Problem[] }) {
       </button>
       {isVariant(p) && <button type="button" class="text-tool" aria-label={`「${p.kanji.char}」を標準字体に変換`}
         onClick={() => convert(p)}><span class="label">変換</span></button>}
+      {confirm(p)}
     </div>
-  ) : <p class={p.blocksPrint ? 'error' : ''}>{p.message}</p>;
+  ) : <div class="plain-warning"><p class={p.blocksPrint ? 'error' : ''}>{p.message}</p>{confirm(p)}</div>;
   return (
     <div class="field-warnings">
       {problems.slice(0, 3).map(item)}

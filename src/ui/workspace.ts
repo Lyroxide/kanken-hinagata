@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { samplePaper } from '../data/sample.ts';
+import { emptyPaper, levelOf } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
-import { initialDraft, newDraft, pristineOldSample, readDraft, remember, removeDraft, saveDraft } from './drafts.ts';
-import type { Draft } from './drafts.ts';
+import { initialDraft, listDrafts, newDraft, pristineOldSample, readDraft, remember, removeDraft, saveDraft } from './drafts.ts';
+import type { Draft, DraftInfo } from './drafts.ts';
 import type { Change } from './sections.ts';
 
 interface Session {
@@ -19,6 +20,7 @@ function session(opened: Draft): Session {
 }
 
 type Status = 'saved' | 'changed' | 'failed';
+type Removal = { result: 'refused' | 'removed' } | { result: 'replaced'; paper: Paper };
 
 export function useWorkspace() {
   const [state, set] = useState(() => session(initialDraft()));
@@ -83,12 +85,26 @@ export function useWorkspace() {
       };
     });
   };
-  const undo = () => set((s) => s.past.length ? {
-    ...s, paper: s.past.at(-1)!, past: s.past.slice(0, -1), future: [s.paper, ...s.future], field: undefined,
-  } : s);
-  const redo = () => set((s) => s.future.length ? {
-    ...s, paper: s.future[0], past: [...s.past, s.paper], future: s.future.slice(1), field: undefined,
-  } : s);
+  const undo = () => {
+    set((s) => s.past.length ? {
+      ...s, paper: s.past.at(-1)!, past: s.past.slice(0, -1), future: [s.paper, ...s.future], field: undefined,
+    } : s);
+    return past.at(-1);
+  };
+  const redo = () => {
+    set((s) => s.future.length ? {
+      ...s, paper: s.future[0], past: [...s.past, s.paper], future: s.future.slice(1), field: undefined,
+    } : s);
+    return future.at(0);
+  };
+  const remove = (draft: DraftInfo): Removal => {
+    if (!removeDraft(draft)) return { result: 'refused' };
+    if (draft.id !== id) return { result: 'removed' };
+    const [latest] = listDrafts();
+    const other = (latest && readDraft(latest.id)) ?? newDraft(emptyPaper(levelOf(paper)));
+    set(session(other));
+    return { result: 'replaced', paper: other.paper };
+  };
 
   return {
     id, editorKey: opened.id, status, saved, forked: id !== opened.id,
@@ -100,7 +116,7 @@ export function useWorkspace() {
       set(session(draft));
       return draft.paper;
     },
-    remove: removeDraft,
+    remove,
   };
 }
 

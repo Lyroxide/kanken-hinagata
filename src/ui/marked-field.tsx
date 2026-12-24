@@ -1,13 +1,13 @@
-import { Languages, Underline, Waves } from 'lucide-preact';
+import { ChevronLeft, ChevronRight, Languages, Underline, Waves } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { editInline, inlineText, markText, rubyText } from '../model/inline.ts';
-import type { Range } from '../model/inline.ts';
-import { partIssues } from '../model/kanji.ts';
+import type { Annotation, Range } from '../model/inline.ts';
+import { kanjiIn, partIssues, standardForm } from '../model/kanji.ts';
 import type { CharacterIssue } from '../model/kanji.ts';
-import { parseMarkup, parseQuestion } from '../model/markup.ts';
+import { alternatives, parseMarkup, parseQuestion } from '../model/markup.ts';
 import type { MarkStyle } from '../model/markup.ts';
-import { Dialog } from './controls.tsx';
+import { Dialog, IconButton, withKeys } from './controls.tsx';
 import { PaperLevel } from './sections.ts';
 
 type Mode = MarkStyle | 'ruby';
@@ -23,27 +23,73 @@ interface Props {
   placeholder: string;
   onChange: (source: string, typing: boolean) => void;
   children?: ComponentChildren;
+  tool?: FieldTool;
+  wrong?: string;
+  marks?: MarkLinks;
+}
+
+export interface FieldTool {
+  label: string;
+  title: string;
+  icon: ComponentChildren;
+  disabled?: boolean;
+  run: (text: string, range: Range) => { text: string; caret: number } | void;
+}
+
+interface MarkLinks {
+  labels: string[];
+  active: number | null;
+  point: (mark: number | null) => void;
+  enter: (mark: number | null) => void;
+  added: (mark: number, caret: number) => void;
 }
 
 const captions = { ruby: 'ふりがな', kaki: '書き取り', yomi: '読み' };
+const RUBY_KEYS = 'Ctrl+Shift+F';
+const PASSAGE_KEYS = { kaki: 'Ctrl+U', yomi: 'Ctrl+I' };
+const SHOWN_RUBY = 12;
 
-export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange'> & { name: ProseName }) {
+export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange' | 'tool' | 'wrong'> & { name: ProseName }) {
   return <div class="prose-field"><span>{props.label}</span><MarkedField {...props} /></div>;
 }
 
-function highlighted(text: string, issues: CharacterIssue[]) {
-  if (!issues.length) return text;
+function highlighted(text: string, issues: CharacterIssue[], wrong: string[]) {
+  const names = new Map(issues.map(({ start, kind }) => [start, `flagged ${kind}`]));
+  if (wrong.length) for (const { 0: char, index } of kanjiIn(text)) {
+    if (wrong.includes(standardForm(char))) names.set(index, `${names.get(index) ?? ''} wrong`);
+  }
+  if (!names.size) return text;
   const pieces: ComponentChildren[] = [];
   let first = 0;
-  for (const { start, end, char, kind } of issues) {
-    pieces.push(text.slice(first, start), <span class={`flagged ${kind}`}>{char}</span>);
-    first = end;
+  for (const { 0: char, index } of kanjiIn(text)) {
+    if (!names.has(index)) continue;
+    pieces.push(text.slice(first, index), <span class={names.get(index)}>{char}</span>);
+    first = index + char.length;
   }
   return [...pieces, text.slice(first)];
 }
 
-export function MarkedField({ source, label, name, style, placeholder, onChange, children }: Props) {
+function RubyList({ words, edit }: { words: Annotation[]; edit: (range: Range) => void }) {
+  const [all, showAll] = useState(false);
+  if (!words.length) return null;
+  const shown = all || words.length <= SHOWN_RUBY ? words : words.slice(0, SHOWN_RUBY);
+  return (
+    <div class="ruby-list" role="group" aria-label="付けたふりがな">
+      {shown.map(({ part, start, end }) => part.kind === 'ruby' && (
+        <button type="button" key={start} title="ふりがなを編集・削除" onClick={() => edit({ start, end })}>
+          {part.text}<small>（{part.ruby}）</small>
+        </button>
+      ))}
+      {shown.length < words.length && <button type="button" class="more" onClick={() => showAll(true)}>
+        ほか{words.length - shown.length}か所
+      </button>}
+    </div>
+  );
+}
+
+export function MarkedField({ source, label, name, style, placeholder, onChange, children, tool, wrong = '', marks }: Props) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
   const [picker, setPicker] = useState<{ mode: Mode; range: Range } | null>(null);
   const [composition, setComposition] = useState<string | null>(null);
   const restore = useRef<number | null>(null);
@@ -59,6 +105,9 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   const jun1 = useContext(PaperLevel) === 'jun1';
   const issues = partIssues(parts, jun1);
   const value = parts.map((part) => part.text).join('');
+  const { annotations } = inlineText(source);
+  const markRanges = annotations.filter(({ part }) => part.kind === 'mark');
+  const wrongKanji = alternatives(wrong).map(standardForm);
   const edit = (el: HTMLTextAreaElement) => {
     const raw = editInline(source, el.value, el.selectionEnd);
     if (raw !== source) onChange(raw, true);
@@ -66,13 +115,39 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   const apply = (mode: Mode, range: Range, reading = '') => {
     const next = mode === 'ruby' ? rubyText(source, range, reading) : markText(source, range, mode, !!style);
     if (next !== source || picker) restore.current = range.end;
+    if (marks && mode !== 'ruby') {
+      const added = inlineText(next).annotations.filter(({ part }) => part.kind === 'mark')
+        .findIndex(({ part, start, end }) => part.kind === 'mark' && part.style === mode && start <= range.start && range.end <= end);
+      if (added >= 0) {
+        restore.current = null;
+        marks.added(added, range.end);
+      }
+    }
     onChange(next, false);
     setPicker(null);
+  };
+  const runTool = ({ run }: FieldTool) => {
+    const el = area.current!;
+    const end = document.activeElement === el ? el.selectionEnd : value.length;
+    const start = document.activeElement === el ? el.selectionStart : end;
+    const next = run(value, { start, end });
+    if (!next) return;
+    restore.current = next.caret;
+    onChange(editInline(source, next.text, next.caret), false);
+  };
+  const enterMark = () => {
+    const { selectionStart: start, selectionEnd: end } = area.current!;
+    const at = markRanges.findIndex((mark) => mark.start <= start && end <= mark.end);
+    marks?.enter(at < 0 ? null : at);
+  };
+  const pointAtMark = ({ clientX: x, clientY: y }: MouseEvent) => {
+    const at = [...mirror.current!.querySelectorAll('.mark')].findIndex((mark) =>
+      [...mark.getClientRects()].some((box) => box.left <= x && x <= box.right && box.top <= y && y <= box.bottom));
+    marks?.point(at < 0 ? null : at);
   };
   const format = (mode: Mode) => {
     const el = area.current!;
     const range = { start: el.selectionStart, end: el.selectionEnd };
-    const { annotations } = inlineText(source);
     const current = annotations.find((a) => a.start <= range.start && a.end >= range.end &&
       (range.end > range.start || (a.start < range.start && a.end > range.start)));
     if (range.start === range.end) {
@@ -88,23 +163,34 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
       setPicker({ mode, range });
     } else apply(mode, range);
   };
+  const describe = (mode: Mode) => mode === 'ruby' ? withKeys('選択した文字にふりがなを付ける', RUBY_KEYS)
+    : withKeys(style === 'kaki' ? '傍線部を指定。カタカナが1か所なら自動' : '選択した文字の傍線を付け外し',
+      style ? 'Ctrl+U' : PASSAGE_KEYS[mode]);
+  const shortcutMode = (e: KeyboardEvent): Mode | undefined => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (e.shiftKey) return key === 'f' ? 'ruby' : undefined;
+    if (style) return key === 'u' ? style : undefined;
+    return passage ? { u: 'kaki', i: 'yomi' }[key] as MarkStyle | undefined : undefined;
+  };
   const button = (mode: Mode, name: string, icon: ComponentChildren) => (
-    <button type="button" class="text-tool" disabled={!value} aria-label={name}
-      title={mode === 'ruby' ? '選択した文字にふりがなを付ける' : style === 'kaki'
-        ? '傍線部を指定（カタカナが1か所なら自動）' : '選択した文字の傍線を付け外し'}
+    <button type="button" class="text-tool" disabled={!value} aria-label={name} title={describe(mode)}
       onMouseDown={(e) => e.preventDefault()} onClick={() => format(mode)}>
       {icon}<span class="label">{name}</span>
     </button>
   );
+  let markNumber = 0;
   return (
     <>
       <div class={`marked-field${passage ? ' passage-text' : ''}${composition === null ? '' : ' composing'}`}>
-        <div class="mirror" aria-hidden="true">
+        <div class="mirror" aria-hidden="true" ref={mirror}>
           {composition ?? parts.map((part, i) => {
-            const contents = highlighted(part.text, issues[i]);
+            const contents = highlighted(part.text, issues[i], wrongKanji);
             if (part.kind === 'text') return contents;
             if (part.kind === 'ruby') return <span class="ruby">{contents}</span>;
-            return <span class={style ? 'mark' : `mark ${part.style}`}>{contents}</span>;
+            const number = markNumber++;
+            return <span data-number={marks?.labels[number]}
+              class={`mark${style ? '' : ` ${part.style}`}${marks?.active === number ? ' active' : ''}`}>{contents}</span>;
           })}<wbr />
         </div>
         <textarea ref={area} name={name ?? (style ? 'text' : 'body')} aria-label={label} spellcheck={false} autoComplete="off" rows={1}
@@ -122,21 +208,26 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
             if (composing.current) setComposition(e.currentTarget.value);
             else edit(e.currentTarget);
           }}
+          {...marks && { onFocus: enterMark, onBlur: () => marks.enter(null), onKeyUp: enterMark, onClick: enterMark, onMouseMove: pointAtMark, onMouseLeave: () => marks.point(null) }}
           onKeyDown={(e) => {
             if (e.isComposing || e.keyCode === 229 || composing.current) return;
             if (!passage && e.key === 'Enter') {
               e.preventDefault();
               area.current?.closest('[data-field]')?.querySelector<HTMLElement>(name && NEXT[name] ? `[name="${NEXT[name]}"]` : 'input')?.focus();
             }
-            if (style && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'u') {
+            const mode = shortcutMode(e);
+            if (mode) {
               e.preventDefault();
-              format(style);
+              if (value) format(mode);
             }
           }} />
       </div>
+      <RubyList words={annotations.filter(({ part }) => part.kind === 'ruby')} edit={(range) => setPicker({ mode: 'ruby', range })} />
       <div class="prompt-footer">
         {children}
         <div class="format-tools">
+          {tool && <button type="button" class="text-tool" disabled={tool.disabled} title={tool.title}
+            onMouseDown={(e) => e.preventDefault()} onClick={() => runTool(tool)}>{tool.icon}<span class="label">{tool.label}</span></button>}
           {style ? button(style, '傍線', <Underline />) : passage && <>
             {button('kaki', '書き取り', <Underline />)}
             {button('yomi', '読み', <Waves />)}
@@ -148,6 +239,19 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
         apply={(range, reading) => apply(picker.mode, range, reading)} />}
     </>
   );
+}
+
+function occurrences(text: string, word: string): number[] {
+  const found: number[] = [];
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) found.push(at);
+  return found;
+}
+
+export function Excerpt({ text, start, end, around }: Range & { text: string; around: number }) {
+  const from = Math.max(0, start - around);
+  const to = end + around;
+  const flat = (part: string) => part.replaceAll('\n', ' ');
+  return <span>{from > 0 && '…'}{flat(text.slice(from, start))}<mark>{flat(text.slice(start, end))}</mark>{flat(text.slice(end, to))}{to < text.length && '…'}</span>;
 }
 
 function WordDialog({ source, mode, range, single, close, apply }: {
@@ -168,7 +272,18 @@ function WordDialog({ source, mode, range, single, close, apply }: {
   const remove = !ruby && !automatic && existing?.kind === 'mark' && existing.style === mode;
   const replacing = !ruby && !single && !remove && annotations.some((a) => a.start < start + target.length && start < a.end &&
     a.part.kind === 'mark' && a.part.answer);
-  const suggestions = [...text.matchAll(mode === 'kaki' ? /[ァ-ヺー]+/g : /(?:\p{Script=Han}\p{M}*)+/gu)].slice(0, 14);
+  const suggestions = [...text.matchAll(mode === 'kaki' ? /[ァ-ヺー]+/g : /(?:\p{Script=Han}\p{M}*)+/gu)];
+  const places = target ? occurrences(text, target) : [];
+  const place = places.indexOf(start);
+  const nearest = (word: string) => word ? occurrences(text, word).reduce((best, at) =>
+    best < 0 || Math.abs(at - range.start) < Math.abs(best - range.start) ? at : best, -1) : -1;
+  const words = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = words.current;
+    const near = list?.querySelector<HTMLElement>('[aria-pressed=true]')
+      ?? list?.children[Math.max(0, suggestions.findIndex((m) => m.index >= range.start))] as HTMLElement | undefined;
+    if (list && near) list.scrollTop = near.offsetTop - (list.clientHeight - near.offsetHeight) / 2;
+  }, [start]);
   const choose = (word: string, at: number) => {
     setTarget(word);
     setStart(at);
@@ -182,10 +297,18 @@ function WordDialog({ source, mode, range, single, close, apply }: {
         <div class="dialog-body stack">
           <label>対象の文字
             <input class="field" value={target} data-autofocus={!target || !ruby ? '' : undefined}
-              onInput={(e) => choose(e.currentTarget.value, text.indexOf(e.currentTarget.value))} />
+              onInput={(e) => choose(e.currentTarget.value, nearest(e.currentTarget.value))} />
           </label>
+          {place >= 0 && <div class="word-place">
+            <Excerpt text={text} start={start} end={start + target.length} around={10} />
+            {places.length > 1 && <>
+              <small>{place + 1} / {places.length}か所目</small>
+              <IconButton label="前の箇所" disabled={!place} onClick={() => choose(target, places[place - 1])}><ChevronLeft /></IconButton>
+              <IconButton label="次の箇所" disabled={place === places.length - 1} onClick={() => choose(target, places[place + 1])}><ChevronRight /></IconButton>
+            </>}
+          </div>}
           {suggestions.length > 0 && (
-            <div class="word-choices">{suggestions.map((m) =>
+            <div class="word-choices" ref={words}>{suggestions.map((m) =>
               <button type="button" aria-pressed={start === m.index && target === m[0]} onClick={() => choose(m[0], m.index)}>{m[0]}</button>)}</div>
           )}
           {ruby && <label>ふりがな<input class="field" value={reading} data-autofocus=""

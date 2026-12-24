@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { referencePaper } from './reference.ts';
-import { fillRows, previewRows } from '../src/model/table.ts';
+import { parseRows } from '../src/model/paste.ts';
+import { fillColumns, fillRows, overwrites, previewColumns, previewRows, rowsOf, tables, tableText } from '../src/model/table.ts';
 import type { Table } from '../src/model/table.ts';
 
 test('pasted prompts never inherit stale answers or choices from the demo', () => {
@@ -42,4 +43,42 @@ test('onkun and yoji accept all spreadsheet columns in the order shown', () => {
   expect(previewRows(p, 'yojiImi', 2, [idiom])).toEqual([idiom]);
   fillRows(p, 'yojiImi', 2, [idiom]);
   expect(p.yojiImi.items[2].half).toBe('last');
+});
+
+test('a column is pasted beside its questions, leaving the others and skipped rows alone', () => {
+  const p = structuredClone(referencePaper);
+  const [first, second, third] = structuredClone(p.yomi);
+  fillColumns(p, 'yomi', 0, 1, [['あ'], [''], ['う']]);
+  expect(p.yomi.slice(0, 3)).toEqual([{ ...first, answer: 'あ' }, second, { ...third, answer: 'う' }]);
+  const [item] = structuredClone(p.goi.items);
+  expect(previewColumns(p, 'goi', 0, 1, [['別語', 'べつご']])).toEqual([[item.meaning, '別語', 'べつご']]);
+  expect(previewColumns(p, 'goi', 0, 2, [['べつご']])).toEqual([[item.meaning, item.answer, 'べつご']]);
+  fillColumns(p, 'yomi', 29, 1, [['あ'], ['い']]);
+  expect(p.yomi).toHaveLength(30);
+});
+
+test('tells which rows replace something', () => {
+  const p = structuredClone(referencePaper);
+  p.yomi[1] = { text: '', answer: '' };
+  p.yomi[2].answer = '';
+  const preview = previewColumns(p, 'yomi', 0, 1, [['あ'], ['い'], ['う'], [p.yomi[3].answer]]);
+  expect(overwrites(p, 'yomi', 0, preview)).toEqual([true, false, false, false]);
+  p.yojiImi.items[0] = { meaning: '', word: '', reading: '', half: 'first' };
+  expect(overwrites(p, 'yojiImi', 0, [['意味', '春風駘蕩', 'たいとう', '後半']])).toEqual([false]);
+});
+
+test('a copied section can be pasted back unchanged', () => {
+  const p = structuredClone(referencePaper);
+  p.yomi[2].text = '彼は"春"と\t言う。';
+  p.yomi[4] = { text: '', answer: '' };
+  p.kaki[0].text = '1. 番号のある【ブン】。';
+  for (const name of tables) {
+    const count = rowsOf(p, name).length;
+    if (!count) continue;
+    const rows = parseRows(tableText(p, name, 0, count))!;
+    const pasted = structuredClone(p);
+    fillRows(pasted, name, 0, rows);
+    expect(pasted, name).toEqual(p);
+  }
+  expect(tableText(p, 'yomi', 20, 22).split('\n').map((line) => line.split('\t')[0])).toEqual(['21', '22']);
 });

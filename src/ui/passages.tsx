@@ -1,12 +1,13 @@
-import { Plus, Trash2, X } from 'lucide-preact';
-import { useState } from 'preact/hooks';
+import { ArrowLeftRight, Plus, Trash2, X } from 'lucide-preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { kanaNumbers, passageMarks } from '../model/answers.ts';
+import { remapConfirmed } from '../model/confirm.ts';
 import { setMarkAnswer } from '../model/edit.ts';
-import { MAX_PASSAGES } from '../model/markdown.ts';
-import { COUNTS, passageKakiCount } from '../model/paper.ts';
+import { parseMarkup } from '../model/markup.ts';
+import { COUNTS, MAX_PASSAGES, passageKakiCount } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
 import { Confirm, IconButton } from './controls.tsx';
-import { Warnings } from './issues.tsx';
+import { selectField, Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { MarkedField, ProseField } from './marked-field.tsx';
 import { Entry } from './questions.tsx';
@@ -43,27 +44,73 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
   const marks = passageMarks(paper.passages);
   const here = marks.filter((m) => m.passage === tab);
   const count = marks.filter((m) => m.style === 'kaki').length;
+  const labels = here.map(({ style, number }) => style === 'kaki' ? String(number) : kanaNumbers[number - 1] ?? String(number));
+  const editor = useRef<HTMLDivElement>(null);
+  const [pointed, point] = useState<number | null>(null);
+  const [entered, enter] = useState<number | null>(null);
+  const added = useRef<{ mark: number; caret: number; focus: boolean } | null>(null);
+  useLayoutEffect(() => {
+    if (!added.current?.focus) return;
+    added.current.focus = false;
+    editor.current!.querySelector<HTMLInputElement>(`input[data-answer="${added.current.mark}"]`)?.focus();
+  }, [article.body]);
+  const swapWith = (to: number) => {
+    change((p) => {
+      [p.passages[tab], p.passages[to]] = [p.passages[to], p.passages[tab]];
+      remapConfirmed(p, 'passages', (n) => n === tab ? to : n === to ? tab : n);
+    });
+    switchTab(to);
+  };
+  const neighbours = [tab - 1, tab + 1].filter((i) => paper.passages[i]);
+  let before = 0;
+  const places = parseMarkup(article.body).flatMap((part) => {
+    const start = before;
+    before += part.text.length;
+    return part.kind === 'mark' ? [{ field: 'body', start, end: before }] : [];
+  });
   return (
-    <div class="passage-editor stack" data-field={ref}>
+    <div class="passage-editor stack" data-field={ref} ref={editor}>
       <div class="row-heading">
         <div class="passage-totals"><span>書き取り <b>{count}</b> / {passageKakiCount(paper)}</span><span>読み <b>{marks.length - count}</b> / {COUNTS.passageYomi}</span></div>
-        {paper.passages.length > 1 && <IconButton label={`文章${letter}を削除`} onClick={() => setConfirm(true)}><Trash2 /></IconButton>}
+        {paper.passages.length > 1 && <div class="passage-tools">
+          {neighbours.map((i) => {
+            const other = String.fromCharCode(65 + i);
+            const label = `文章${letter}と${other}を入れ替え`;
+            return (
+              <button type="button" class="text-tool" aria-label={label} data-tip={label} onClick={() => swapWith(i)}>
+                <ArrowLeftRight /><span class="label">{other}</span>
+              </button>
+            );
+          })}
+          <IconButton label={`文章${letter}を削除`} onClick={() => setConfirm(true)}><Trash2 /></IconButton>
+        </div>}
       </div>
       <ProseField name="source" label="出典" source={article.source} placeholder="著者名「作品名」"
         onChange={(value, typing) => change((p) => p.passages[tab].source = value, typing ? ref + '.source' : undefined)} />
       <Warnings problems={issues.get(ref)} />
       <div class="passage-body">
         <MarkedField key={tab} source={article.body} label={`文章${letter}の本文`} placeholder="本文"
+          marks={{ labels, active: pointed ?? entered, point, enter, added: (mark, caret) => added.current = { mark, caret, focus: true } }}
           onChange={(body, typing) => change((p) => p.passages[tab].body = body, typing ? ref + '.body' : undefined)} />
       </div>
-      {here.length > 0 && <div class="passage-answers">
+      {here.length > 0 && <div class="passage-answers" onMouseLeave={() => point(null)}>
         <h3>文章{letter}の答え</h3>
-        {here.map(({ start, end, number, style, text, answer }, i) => {
-          const label = style === 'kaki' ? number : kanaNumbers[number - 1] ?? number;
+        {here.map(({ start, end, style, text, answer }, i) => {
+          const label = labels[i];
           return (
-            <div class="passage-answer">
+            <div class={`passage-answer${(pointed ?? entered) === i ? ' active' : ''}`} onMouseEnter={() => point(i)} onFocusIn={() => enter(i)} onFocusOut={() => enter(null)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
+                const { mark, caret } = added.current ?? {};
+                added.current = null;
+                if (mark !== i || caret === undefined) return;
+                e.preventDefault();
+                e.stopPropagation();
+                selectField(editor.current!, { field: 'body', start: caret, end: caret });
+              }}>
               <span class={`passage-number ${style}`}>{label}</span>
-              <span class="passage-word">{text}</span>
+              <button type="button" class="passage-word" title="本文で確認"
+                onClick={() => selectField(editor.current!, places[i])}>{text}</button>
               <Entry name={`answer.${i}`} label={`${label} ${text}の答え`} value={answer} answer={i}
                 hint={style === 'kaki' ? '漢字' : 'ひらがな'} onValue={(value) => {
                   const body = setMarkAnswer(article.body, i, value);
@@ -78,7 +125,10 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
       </div>}
       {confirm && <Confirm title={`文章${letter}を削除しますか？`} action="削除" cancel={() => setConfirm(false)}
         accept={() => {
-          change((p) => p.passages.splice(tab, 1));
+          change((p) => {
+            p.passages.splice(tab, 1);
+            remapConfirmed(p, 'passages', (n) => n === tab ? -1 : n > tab ? n - 1 : n);
+          });
           switchTab(Math.min(tab, paper.passages.length - 2));
           setConfirm(false);
         }}>本文、出典、答えを削除します。</Confirm>}

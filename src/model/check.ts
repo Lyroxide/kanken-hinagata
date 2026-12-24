@@ -1,6 +1,7 @@
 import type { Fonts } from '../layout/display.ts';
 import { kanaNumbers, passageCounts, passageMarks } from './answers.ts';
-import { choiceReadings, graphemes, splitYoji, yojiHalf } from './choices.ts';
+import { graphemes, splitYoji, yojiHalf } from './choices.ts';
+import { unconfirmed } from './confirm.ts';
 import { inlineText } from './inline.ts';
 import { inspectField, kanjiIn, kanjiMessage, levelOf, standardForm } from './kanji.ts';
 import type { KanjiIssue } from './kanji.ts';
@@ -9,7 +10,7 @@ import type { MarkStyle } from './markup.ts';
 import { checkOverlaps } from './overlaps.ts';
 import type { Overlap } from './overlaps.ts';
 import { COUNTS, isJun1, passageKakiCount } from './paper.ts';
-import type { Jun1Paper, Paper, Question } from './paper.ts';
+import type { ConfirmKey, Jun1Paper, Paper, Question } from './paper.ts';
 
 export type Section = 'meta' | 'yomi' | 'kaki' | 'goi' | 'yoji' | 'jukujikun' | 'onkun' | 'tairui' | 'koji' | 'passages'
   | 'hyogai' | 'kyotsu' | 'goji';
@@ -25,7 +26,12 @@ export interface Problem {
   kanji?: KanjiIssue;
   overlap?: Overlap;
   message: string;
+  confirmKey?: ConfirmKey;
+  missingMarks?: number;
 }
+
+export const confirmKey = (refs: string | Iterable<string>, message: string): ConfirmKey =>
+  `${typeof refs === 'string' ? refs : [...new Set(refs)].sort().join(',')} ${message}`;
 
 const HIRAGANA = /^[ぁ-ゖー]+$/;
 const KATAKANA = /^[ァ-ヺー]+$/;
@@ -42,12 +48,14 @@ class Report {
   readonly section: Section;
   readonly ref: string;
   readonly who: string;
+  readonly subject: string;
 
-  constructor(problems: Problem[], section: Section, ref: string, who: string) {
+  constructor(problems: Problem[], section: Section, ref: string, who: string, subject: string) {
     this.problems = problems;
     this.section = section;
     this.ref = ref;
     this.who = who;
+    this.subject = subject;
   }
 
   missing(message: string) {
@@ -55,7 +63,10 @@ class Report {
   }
 
   warn(message: string) {
-    this.problems.push({ ref: this.ref, section: this.section, level: 'warning', message: this.who + message });
+    this.problems.push({
+      ref: this.ref, section: this.section, level: 'warning', message: this.who + message,
+      confirmKey: confirmKey(this.ref, this.subject + message),
+    });
   }
 
   block(message: string) {
@@ -63,7 +74,11 @@ class Report {
   }
 
   spelling(kanji: KanjiIssue, who: string) {
-    this.problems.push({ ref: this.ref, section: this.section, level: 'warning', kanji, message: who + kanjiMessage(kanji) });
+    const message = kanjiMessage(kanji);
+    this.problems.push({
+      ref: this.ref, section: this.section, level: 'warning', kanji, message: who + message,
+      confirmKey: confirmKey(this.ref, `${kanji.field} ${message}`),
+    });
   }
 
   started(parts: Record<string, string>): boolean {
@@ -99,23 +114,14 @@ class Report {
 
 export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   const problems: Problem[] = [];
-  const at = (section: Section, ref: string, who = '') => new Report(problems, section, ref, who);
+  const at: At = (section, ref, who = '', subject = '') => new Report(problems, section, ref, who, subject);
 
   const questions = (section: 'yomi' | 'kaki' | 'koji' | 'hyogai', style: MarkStyle) =>
     paper[section]?.forEach((question, i) => checkQuestion(at(section, `${section}.${i}`, `${i + 1}番`), question, style));
 
   const box = (section: Section, path: string, items: string[], dummies: string[], who = '') => {
-    const refs = [...items.map((_, i) => `${path}.items.${i}`), ...dummies.map((_, i) => `${path}.dummies.${i}`)];
-    const seen = new Set<string>();
-    [...items, ...dummies].forEach((entry, i) => {
-      const report = at(section, refs[i], who);
-      report.plain(entry);
-      const answer = path === 'goi' || path === 'tairui' ? paper[path].items[i]?.answer : undefined;
-      for (const shown of choiceReadings({ reading: entry, answer })) {
-        if (seen.has(shown)) report.warn(`選択肢の「${shown}」が重複しています`);
-        seen.add(shown);
-      }
-    });
+    items.forEach((entry, i) => at(section, `${path}.items.${i}`, who).plain(entry));
+    dummies.forEach((entry, i) => at(section, `${path}.dummies.${i}`, who).plain(entry));
   };
   const blankDummies = (section: Section, path: string, dummies: string[], who = '') => {
     const blank = dummies.flatMap((dummy, i) => (filled(dummy) ? [] : [i]));
@@ -205,16 +211,17 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   box('tairui', 'tairui', tairui.items.map((item) => item.reading), tairui.dummies);
 
   questions('koji', 'kaki');
-  checkPassages(paper, at);
+  checkPassages(paper, problems, at);
   checkCharacters(paper, fonts, at);
   for (const overlap of checkOverlaps(paper)) {
     const { ref } = overlap.places[0];
-    problems.push({ ref, section: sectionFor(ref), level: 'warning', message: overlap.message, overlap });
+    problems.push({ ref, section: sectionFor(ref), level: 'warning', message: overlap.message, overlap,
+      confirmKey: confirmKey(overlap.places.map((place) => place.ref), overlap.message) });
   }
   return problems;
 }
 
-type At = (section: Section, ref: string, who?: string) => Report;
+type At = (section: Section, ref: string, who?: string, subject?: string) => Report;
 
 const notJouyou = (text: string) => Array.from(kanjiIn(text), (m) => m[0]).find((ch) => levelOf(ch) !== 'jouyou');
 
@@ -273,7 +280,10 @@ function checkQuestion(report: Report, { text, answer }: Question, style: MarkSt
   for (const mark of marks) if (!KATAKANA.test(mark.text)) report.warn(`の傍線部「${mark.text}」がカタカナではありません`);
 }
 
-function checkPassages(paper: Paper, at: At) {
+const aboutAllPassages = (message: string) =>
+  ({ ref: 'passages.0', section: 'passages', message, confirmKey: confirmKey('passages', message) }) as const;
+
+function checkPassages(paper: Paper, problems: Problem[], at: At) {
   const { passages } = paper;
   const marks = passageMarks(passages);
   passages.forEach(({ body, source }, i) => {
@@ -286,7 +296,7 @@ function checkPassages(paper: Paper, at: At) {
     if (!source.trim()) report.warn('に出典（作者と作品名）がありません');
     for (const mark of marks.filter((m) => m.passage === i)) {
       const number = mark.style === 'kaki' ? `書き取り${mark.number}` : `読み${kanaNumbers[mark.number - 1] ?? mark.number}`;
-      const question = at('passages', ref, `${who}の${number}「${mark.text}」`);
+      const question = at('passages', ref, `${who}の${number}「${mark.text}」`, `「${mark.text}」`);
       if (!filled(mark.answer)) question.missing('の答えがありません');
       else if (mark.style === 'yomi') question.hiragana('答え', mark.answer);
       else question.kanji('答え', mark.answer);
@@ -297,8 +307,8 @@ function checkPassages(paper: Paper, at: At) {
   const count = (style: MarkStyle, name: string, wanted: number) => {
     const found = marks.filter((m) => m.style === style).length;
     const message = `文章題の${name}が${found}問あります（本番は${wanted}問）`;
-    if (found < wanted) at('passages', 'passages.0').missing(message);
-    if (found > wanted) at('passages', 'passages.0').warn(message);
+    if (found < wanted) problems.push({ ...aboutAllPassages(message), level: 'missing', missingMarks: wanted - found });
+    if (found > wanted) problems.push({ ...aboutAllPassages(message), level: 'warning' });
   };
   count('kaki', '書き取り', passageKakiCount(paper));
   count('yomi', '読み', COUNTS.passageYomi);
@@ -358,8 +368,8 @@ export interface Progress {
   total: number;
 }
 
-export function progress(paper: Paper, problems = checkPaper(paper)): Record<Section, Progress> {
-  const unfinished = new Set(problems.filter((p) => p.level === 'missing').map((p) => p.ref));
+export function progress(paper: Paper, unconfirmedProblems = unconfirmed(paper, checkPaper(paper))): Record<Section, Progress> {
+  const unfinished = new Set(unconfirmedProblems.filter((p) => p.level === 'missing').map((p) => p.ref));
   const count = (...lists: [path: string, length: number][]): Progress => {
     const total = lists.reduce((sum, [, length]) => sum + length, 0);
     const open = lists.reduce((sum, [path, length]) => sum + Array.from({ length }, (_, i) => `${path}.${i}`).filter((ref) => unfinished.has(ref)).length, 0);
@@ -367,6 +377,8 @@ export function progress(paper: Paper, problems = checkPaper(paper)): Record<Sec
   };
   const marks = passageMarks(paper.passages);
   const { writing, reading } = passageCounts(paper, marks);
+  const started = paper.passages.some(({ body }) => body.trim());
+  const missingMarks = unconfirmedProblems.reduce((sum, p) => sum + (p.missingMarks ?? 0), 0);
   const onkun = paper.onkun.flatMap((q) => [filled(q.jukugo) && filled(q.on), filled(q.kunWord) && filled(q.kun)]);
   return {
     meta: { done: unfinished.has('meta.title') ? 0 : 1, total: 1 },
@@ -378,7 +390,7 @@ export function progress(paper: Paper, problems = checkPaper(paper)): Record<Sec
     onkun: { done: onkun.filter(Boolean).length, total: onkun.length },
     tairui: count(['tairui.items', COUNTS.tairui]),
     koji: count(['koji', COUNTS.koji]),
-    passages: { done: marks.filter((mark) => filled(mark.answer)).length, total: writing + reading },
+    passages: { done: marks.filter((mark) => filled(mark.answer)).length, total: started ? marks.length + missingMarks : writing + reading },
     hyogai: count(['hyogai', paper.hyogai?.length ?? 0]),
     kyotsu: count(['kyotsu.items', paper.kyotsu?.items.length ?? 0]),
     goji: count(['goji', paper.goji?.length ?? 0]),

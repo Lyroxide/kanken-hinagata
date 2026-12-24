@@ -99,14 +99,16 @@ test('words and boxes', () => {
     'missing goi.items.1 2番の読みがありません',
     'missing goi.dummies.1 答えにならない選択肢があと2つ空欄です',
     'warning goi.dummies.0 答えにならない選択肢の読み「サン」にひらがな以外の文字があります',
-    'warning goi.items.2 選択肢の「あん」が重複しています',
     'warning yojiKaki.items.0 問1の1番の「春風駘」が四文字ではありません',
-    'warning yojiKaki.dummies.0 問1の選択肢の「いん」が重複しています',
     'warning yojiImi.items.4 問2の5番の読み「駘蕩」にひらがな以外の文字があります',
-    'warning yojiImi.dummies.0 問2の選択肢の「春風駘二」が重複しています',
     'warning jukujikun.0 1番の読み「麺ぽう」にかな以外の文字があります',
     'missing onkun.4 オの訓読みがありません',
     'warning tairui.items.7 8番の答え「おんだん」に漢字がありません',
+  ]);
+  expect(checkPaper(paper).filter((p) => p.overlap?.kind === 'choice').map((p) => `${p.section} ${p.message}`)).toEqual([
+    'goi 選択肢「あん」が重複しています',
+    'yoji 選択肢「いん」が重複しています',
+    'yoji 選択肢「春風駘二」が重複しています',
   ]);
   expect(progress(paper).goi).toEqual({ done: 4, total: 5 });
 });

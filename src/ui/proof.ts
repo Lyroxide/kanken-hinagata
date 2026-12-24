@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { browserLoader, FontStore } from '../fonts/store.ts';
 import type { GlyphData, Page } from '../layout/display.ts';
 import { layoutPaper } from '../layout/index.ts';
-import { checkPaper, sectionFor } from '../model/check.ts';
+import { checkPaper, confirmKey, sectionFor } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
 import type { Paper } from '../model/paper.ts';
+import { paperScale } from '../render/pdf.ts';
+import type { PaperSize } from '../render/pdf.ts';
 import { renderSvg } from '../render/svg.ts';
 import { buildScreenFont } from '../render/truetype.ts';
 import { fieldLabel } from './sections.ts';
@@ -15,6 +17,14 @@ export interface Proof {
   urls: string[];
   problems: Problem[];
   fonts: FontStore;
+}
+
+export const READABLE_POINTS = 7.5;
+
+export function passageType(proof: Proof | null, size: PaperSize) {
+  const body = proof?.pages[1].passageSize;
+  const points = body && body * paperScale(size);
+  return points ? { points: points.toFixed(1), small: points < READABLE_POINTS } : undefined;
 }
 
 function useEditorFont(proof: Proof | null) {
@@ -66,9 +76,11 @@ function problemsFor(paper: Paper, fonts: FontStore, pages: Page[]) {
   const problems = checkPaper(paper, fonts);
   const clipped = new Set(pages.flatMap((page) => page.clipped ?? []));
   for (const ref of new Set(pages.flatMap((page) => page.overflow))) {
-    const message = clipped.has(ref) ? 'が用紙に収まりません。内容を減らしてください。' : 'の文字が小さくなっています。';
-    problems.push({ level: 'warning', ref, section: sectionFor(ref), message: fieldLabel(ref) + message,
-      blocksPrint: clipped.has(ref) ? true : undefined });
+    const problem = { level: 'warning', ref, section: sectionFor(ref) } as const;
+    const small = 'の文字が小さくなっています。';
+    problems.push(clipped.has(ref)
+      ? { ...problem, message: fieldLabel(ref) + 'が用紙に収まりません。内容を減らしてください。', blocksPrint: true }
+      : { ...problem, message: fieldLabel(ref) + small, confirmKey: confirmKey(ref, small) });
   }
   return problems.sort((a, b) => Number(!!b.blocksPrint) - Number(!!a.blocksPrint));
 }

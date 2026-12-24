@@ -1,4 +1,5 @@
 import { samplePaper } from '../data/sample.ts';
+import { progress } from '../model/check.ts';
 import { parseFile } from '../model/file.ts';
 import { levelOf } from '../model/paper.ts';
 import type { Level, Paper } from '../model/paper.ts';
@@ -25,6 +26,8 @@ export interface DraftInfo {
   level: Level;
   raw: string;
   updated: number;
+  done: number;
+  total: number;
 }
 
 export function newDraft(paper: Paper): Draft {
@@ -52,6 +55,17 @@ export function readDraft(id: string): Draft | null {
   return null;
 }
 
+const completionCache = new Map<DraftInfo['id'], Pick<DraftInfo, 'raw' | 'done' | 'total'>>();
+
+function completion(id: string, raw: string, paper: Paper) {
+  const cached = completionCache.get(id);
+  if (cached?.raw === raw) return cached;
+  const sections = Object.entries(progress(paper)).filter(([name]) => name !== 'meta').map(([, section]) => section);
+  const count = { raw, done: sections.reduce((n, s) => n + s.done, 0), total: sections.reduce((n, s) => n + s.total, 0) };
+  completionCache.set(id, count);
+  return count;
+}
+
 export function listDrafts(): DraftInfo[] {
   const items: DraftInfo[] = [];
   try {
@@ -63,7 +77,8 @@ export function listDrafts(): DraftInfo[] {
         const draft = readDraft(id);
         if (draft?.raw && draft.key === name) {
           const updated = new Date(Number(localStorage.getItem(timestamp(id)))).getTime() || 0;
-          items.push({ id, title: draft.paper.meta.title || '無題の模試', level: levelOf(draft.paper), raw: draft.raw, updated });
+          items.push({ id, title: draft.paper.meta.title || '無題の模試', level: levelOf(draft.paper), updated,
+            ...completion(id, draft.raw, draft.paper) });
         }
       } catch {}
     }
@@ -112,6 +127,7 @@ export function removeDraft({ id, raw }: DraftInfo): boolean {
   if (!stored || raw !== stored.raw) return false;
   localStorage.removeItem(stored.key);
   localStorage.removeItem(timestamp(id));
+  completionCache.delete(id);
   return true;
 }
 

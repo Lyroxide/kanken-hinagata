@@ -3,16 +3,18 @@ import {
   Archive, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Download, FileDown, FilePlus2,
   FileText, FolderOpen, LoaderCircle, NotebookText, ShieldCheck, Trash2, Upload,
 } from 'lucide-preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { samples } from '../data/samples.ts';
+import type { Problem } from '../model/check.ts';
 import { parseFile, pdfName, saveName, serialize } from '../model/file.ts';
 import { defaultTitle, emptyPaper, levelNames, levelOf } from '../model/paper.ts';
 import type { Level, Paper } from '../model/paper.ts';
-import { paperScale, renderPdf } from '../render/pdf.ts';
+import { renderPdf } from '../render/pdf.ts';
 import type { PaperSize } from '../render/pdf.ts';
-import { Confirm, Dialog, download, IconButton, Segments } from './controls.tsx';
+import { Confirm, Dialog, download, IconButton, Notify, Segments, shortcut } from './controls.tsx';
 import { listDrafts } from './drafts.ts';
 import type { DraftInfo } from './drafts.ts';
+import { passageType } from './proof.ts';
 import type { ProofState } from './proof.ts';
 import type { Workspace } from './workspace.ts';
 
@@ -38,6 +40,8 @@ export function Files({ workspace, loaded, report }: FilesProps) {
   const [protectedStorage, protect] = useState<boolean | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const notify = useContext(Notify);
   const drafts = visible ? listDrafts() : [];
   useEffect(() => {
     if (!visible) return;
@@ -84,10 +88,9 @@ export function Files({ workspace, loaded, report }: FilesProps) {
   const readFile = async (file: File) => {
     const token = ++latestRead.current;
     try {
-      if (file.size > 16_000_000) throw new Error('ファイルが大きすぎます。JSON は16 MB、Markdown は2 MB以内です。');
+      if (file.size > 16_000_000) throw new Error('ファイルが大きすぎます。16 MB以内の JSON を選んでください。');
       const source = await file.text();
       if (token !== latestRead.current) return;
-      if (file.size > 2_000_000 && !source.trimStart().startsWith('{')) throw new Error('Markdown は2 MB以内のファイルを選んでください。');
       const { paper, notices } = parseFile(source);
       switchTo(() => {
         create(paper);
@@ -99,9 +102,40 @@ export function Files({ workspace, loaded, report }: FilesProps) {
       report('読み込みエラー', [error instanceof Error ? error.message : 'ファイルを読み込めませんでした。']);
     }
   };
+  const latestReader = useRef(readFile);
+  latestReader.current = readFile;
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const busy = () => !!document.querySelector('dialog[open]');
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = busy() ? 'none' : 'copy';
+      setDropping(!busy());
+    };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false); };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      if (busy()) return;
+      const files = [...e.dataTransfer!.files];
+      if (files.length > 1) report('読み込みエラー', ['ファイルは1つずつドロップしてください。']);
+      else if (files.length) void latestReader.current(files[0]);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, []);
   return (
     <div class="files" ref={wrapper}>
-      <input ref={input} type="file" accept=".json,.md,.markdown,.txt,application/json,text/markdown" hidden
+      {dropping && <div class="drop-target"><p><Upload />ここにドロップして開く<small>編集データ（JSON）</small></p></div>}
+      <input ref={input} type="file" accept=".json,application/json" hidden
         onChange={(e) => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = '';
@@ -118,8 +152,8 @@ export function Files({ workspace, loaded, report }: FilesProps) {
           value={level} onChange={setLevel} /></div>
         <button onClick={() => add(emptyPaper(level))}><FilePlus2 /><span class="label">新規作成</span></button>
         <button onClick={() => add(samples[level])}><NotebookText /><span class="label">見本から作成</span></button>
-        <button onClick={() => { setVisible(false); input.current?.click(); }}><Upload /><span class="label">ファイルを開く</span><small>JSON / MD</small></button>
-        <button onClick={() => { setVisible(false); saveFile(paper); }}><FileDown /><span class="label">編集データを保存</span><small>JSON</small></button>
+        <button onClick={() => { setVisible(false); input.current?.click(); }}><Upload /><span class="label">ファイルを開く</span><small>JSON</small></button>
+        <button onClick={() => { setVisible(false); saveFile(paper); }}><FileDown /><span class="label">編集データを保存</span><small>JSON<span class="key-hint"> · {shortcut('Ctrl+S')}</span></small></button>
         <button onClick={() => add({ ...paper, meta: { ...paper.meta, title: (paper.meta.title || '無題の模試') + '（複製）' } })}>
           <Copy /><span class="label">この模試を複製</span>
         </button>
@@ -137,11 +171,14 @@ export function Files({ workspace, loaded, report }: FilesProps) {
                   try {
                     loaded(open(draft.id));
                   } catch { report('読み込みエラー', ['保存した模試を開けませんでした。']); }
-                })}>{draft.id === id ? <Check /> : <FileText />}<span>{draft.title}</span>
-                  {draft.level === 'jun1' && <small>{levelNames.jun1}</small>}
-                  {draft.updated > 0 && <small>{modified.format(draft.updated)}</small>}
+                })}>{draft.id === id ? <Check /> : <FileText />}<span class="draft-title">{draft.title}</span>
+                  <span class="draft-info">
+                    {draft.level === 'jun1' && <small>{levelNames.jun1}</small>}
+                    <small title="入力済みの問題数">{draft.done} / {draft.total}問</small>
+                    {draft.updated > 0 && <small>{modified.format(draft.updated)}</small>}
+                  </span>
                 </button>
-                {draft.id !== id && <IconButton label="模試を削除" onClick={() => { setDeleting(draft); setVisible(false); }}><Trash2 /></IconButton>}
+                {(draft.id !== id || saved) && <IconButton label="模試を削除" onClick={() => { setDeleting(draft); setVisible(false); }}><Trash2 /></IconButton>}
               </div>
             ))}
           </div>
@@ -151,9 +188,13 @@ export function Files({ workspace, loaded, report }: FilesProps) {
         accept={() => {
           setDeleting(null);
           try {
-            if (!remove(deleting)) report('削除を取り消しました', ['別のタブで模試が変更または削除されました。']);
+            const removed = remove(deleting);
+            if (removed.result === 'refused') report('削除を取り消しました', ['別のタブで模試が変更または削除されました。']);
+            if (removed.result !== 'replaced') return;
+            loaded(removed.paper);
+            notify(`「${removed.paper.meta.title || '無題の模試'}」を開きました。`);
           } catch { report('削除できませんでした', ['保存先を確認してください。']); }
-        }}>「{deleting.title}」をこのブラウザから削除します。</Confirm>}
+        }}>「{deleting.title}」をこのブラウザから削除します。{deleting.id === id && '編集中の模試です。削除すると、ほかの模試か白紙の模試に切り替わります。'}</Confirm>}
       {pending && <Confirm title="保存されていない変更があります" action="移動する" cancel={() => setPending(null)}
         accept={() => { pending(); setPending(null); }}>この模試を閉じると変更が失われます。</Confirm>}
     </div>
@@ -161,6 +202,7 @@ export function Files({ workspace, loaded, report }: FilesProps) {
 }
 
 interface ExportProps extends ProofState {
+  unconfirmedProblems: Problem[];
   size: PaperSize;
   setSize: (size: PaperSize) => void;
   close: () => void;
@@ -169,15 +211,13 @@ interface ExportProps extends ProofState {
 
 type Output = 'questions' | 'answers' | 'both';
 
-export function ExportDialog({ size, setSize, proof, error, retry, ready, close, check }: ExportProps) {
+export function ExportDialog({ size, setSize, unconfirmedProblems, proof, error, retry, ready, close, check }: ExportProps) {
   const [busy, setBusy] = useState<Output | null>(null);
   const [failed, setFailed] = useState('');
-  const blocked = proof?.problems.some((p) => p.blocksPrint);
-  const characters = proof?.problems.filter((p) => p.kanji).length;
-  const overlaps = proof?.problems.filter((p) => p.overlap).length;
-  const body = proof?.pages[1].passageSize;
-  const points = body && body * paperScale(size);
-  const small = !!points && points < 7.5;
+  const blocked = unconfirmedProblems.some((p) => p.blocksPrint);
+  const characters = unconfirmedProblems.filter((p) => p.kanji).length;
+  const overlaps = unconfirmedProblems.filter((p) => p.overlap).length;
+  const type = passageType(proof, size);
   const exportFile = async (target: Output) => {
     if (busy || !proof || !ready || blocked) return;
     setBusy(target);
@@ -208,15 +248,15 @@ export function ExportDialog({ size, setSize, proof, error, retry, ready, close,
           <small class="print-size">{size === 'B4' ? '364 × 257 mm' : '297 × 210 mm'}</small>
         </span><Segments label="用紙サイズ" options={[['B4', 'B4'], ['A4', 'A4']]}
           value={size} onChange={setSize} /></div>
-        {ready && small && <p role="status" class="small-print">
-          文章題の本文が小さくなります（{size}で約{points.toFixed(1)} pt）。
-          {size === 'A4' && body ? `B4では約${body.toFixed(1)} ptです。` : '印刷前に文章の長さをご確認ください。'}
+        {ready && type?.small && <p role="status" class="small-print">
+          文章題の本文が小さくなります（{size}で約{type.points} pt）。
+          {size === 'A4' ? `B4では約${passageType(proof, 'B4')!.points} ptです。` : '印刷前に文章の長さをご確認ください。'}
         </p>}
         {error && <div class="error">{error}<button class="button" onClick={retry}><span class="label">再読み込み</span></button></div>}
-        {ready && proof && proof.problems.length > 0 &&
+        {ready && unconfirmedProblems.length > 0 &&
           <button class="review-message" onClick={check}>
             <CircleAlert /><span>{blocked ? '印刷できない項目を確認してください' : <>
-              未入力・要確認の項目が{proof.problems.length}件あります
+              未入力・要確認の項目が{unconfirmedProblems.length}件あります
               {!!overlaps && <small>うち重複・答えのヒント {overlaps}件</small>}
               {!!characters && <small>うち漢字の確認 {characters}件（異体字・配当外漢字）</small>}
             </>}</span>

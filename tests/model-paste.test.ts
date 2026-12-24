@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { parseRows } from '../src/model/paste.ts';
+import { parseColumns, parseRows } from '../src/model/paste.ts';
 
 test('a single value is pasted as usual', () => {
   for (const text of ['', ' \n', '春の宵', '1. 春の宵', '春の宵\r\n', '"春の宵"']) expect(parseRows(text)).toBeNull();
@@ -9,6 +9,12 @@ test('rows and cells, blank lines ignored', () => {
   expect(parseRows('春の宵\tよい\r\n\r\n夏の朝\t\n')).toEqual([['春の宵', 'よい'], ['夏の朝', '']]);
   expect(parseRows('春の宵\n　夏の朝　')).toEqual([['春の宵'], ['夏の朝']]);
   expect(parseRows('春の宵\tよい')).toEqual([['春の宵', 'よい']]);
+});
+
+test('a column keeps its blank cells, but not those at the end', () => {
+  expect(parseColumns('あ\n\nう\n\n')).toEqual([['あ'], [''], ['う']]);
+  expect(parseColumns('1\tあ\n2\t\n3\tう')).toEqual([['あ'], [''], ['う']]);
+  expect(parseColumns('\n\n')).toBeNull();
 });
 
 test('quoted cells of a spreadsheet', () => {

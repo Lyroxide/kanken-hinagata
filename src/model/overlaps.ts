@@ -1,10 +1,11 @@
 import { kanaNumbers, passageMarks } from './answers.ts';
-import { boxChoices, graphemes, splitYoji, yojiHalf } from './choices.ts';
+import { boxChoices, boxEntries, graphemes, splitYoji, yojiHalf } from './choices.ts';
+import type { BoxChoice } from './choices.ts';
 import { fieldNames, kanjiIn, levelOf, standardForm } from './kanji.ts';
 import { alternatives, parseMarkup, parseQuestion } from './markup.ts';
 import type { Segment } from './markup.ts';
-import { defaultTitle, isJun1 } from './paper.ts';
-import type { Paper } from './paper.ts';
+import { choiceBoxesOf, defaultTitle, isJun1 } from './paper.ts';
+import type { ChoiceBox, Paper } from './paper.ts';
 
 export interface Place {
   ref: string;
@@ -15,7 +16,7 @@ export interface Place {
 }
 
 export interface Overlap {
-  kind: 'question' | 'kanji' | 'clue';
+  kind: 'question' | 'choice' | 'kanji' | 'clue';
   message: string;
   places: Place[];
 }
@@ -73,6 +74,35 @@ function comparePrompts(prompts: Prompts): Overlap[] {
     results.push({ kind: 'question', message: `問題「${excerpt}」が重複しています`, places: [...locations.values()] });
   }
   return results;
+}
+
+const boxTitles: Record<ChoiceBox, string> = {
+  goi: '語選択 ', yojiKaki: '四字 問1・', yojiImi: '四字 問2・', tairui: '対義語・類義語 ', kyotsu: '共通の漢字 ',
+};
+
+function choicePlace(paper: Paper, name: ChoiceBox, { ref, word }: BoxChoice): Place {
+  const [, list, i] = ref.split('.');
+  const entry = paper[name]![list as 'items' | 'dummies'][Number(i)];
+  const text = typeof entry === 'string' ? entry : 'half' in entry ? entry.word : entry.reading;
+  return location(ref, name === 'yojiImi' ? 'word' : 'reading', `${boxTitles[name]}${list === 'dummies' ? '追加' : ''}${Number(i) + 1}番`, text.indexOf(word));
+}
+
+function compareChoices(paper: Paper): Overlap[] {
+  return choiceBoxesOf(paper).flatMap((name) => {
+    const groups = new Map<string, { words: Set<string>; places: Locations }>();
+    for (const choice of boxEntries(paper, name)) {
+      const { ref, word } = choice;
+      const key = promptKey(word).replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60));
+      const group = groups.get(key) ?? { words: new Set(), places: new Map() };
+      const place = choicePlace(paper, name, choice);
+      group.words.add(word);
+      if (!group.places.has(ref)) group.places.set(ref, { ...place, end: place.start + word.length });
+      groups.set(key, group);
+    }
+    return [...groups.values()].filter(({ places }) => places.size > 1).map(({ words, places }): Overlap => ({
+      kind: 'choice', message: `選択肢「${[...words].join('」「')}」が重複しています`, places: [...places.values()],
+    }));
+  });
 }
 
 function questionForms(shown: string, at: Place, marks: PromptMark[], add: (text: string, place: Place) => void) {
@@ -320,29 +350,23 @@ export function checkOverlaps(paper: Paper): Overlap[] {
   });
   paper.yojiImi.items.forEach((q, i) =>
     prose(parseMarkup(q.meaning), location(`yojiImi.items.${i}`, 'meaning', `四字 問2・${i + 1}番 意味`)));
-  for (const { word, ref, half } of boxChoices(paper, 'yojiImi')) {
-    const [, list, i] = ref.split('.');
-    const dummy = list === 'dummies';
-    const original = (dummy ? paper.yojiImi.dummies : paper.yojiImi.items)[Number(i)].word;
-    const label = `四字 問2・${dummy ? '追加' : ''}${Number(i) + 1}番`;
-    const at = location(ref, 'word', label, original.indexOf(word));
-    if (dummy) index('given', word, at);
+  for (const choice of boxChoices(paper, 'yojiImi')) {
+    const { word, ref, half } = choice;
+    const at = choicePlace(paper, 'yojiImi', choice);
+    if (ref.includes('dummies')) index('given', word, at);
     else {
       const [first, last] = splitYoji(word);
       index(half === 'first' ? 'target' : 'given', first, at);
-      index(half === 'last' ? 'target' : 'given', last, location(ref, 'word', label, at.start + first.length));
+      index(half === 'last' ? 'target' : 'given', last, location(ref, 'word', at.label, at.start + first.length));
       fragments.set(ref, [{ text: word, at }]);
       prompt(word, at);
     }
   }
   for (const group of ['goi', 'yojiKaki', 'tairui', 'kyotsu'] as const) {
-    const box = paper[group];
-    if (!box) continue;
-    for (const { ref, word } of boxChoices(paper, group)) {
-      const [, list, i] = ref.split('.');
-      const raw = list === 'items' ? box.items[Number(i)].reading : box.dummies[Number(i)];
-      const name = { goi: '語選択', yojiKaki: '四字 問1', tairui: '対義語・類義語', kyotsu: '共通の漢字' }[group];
-      index('text', word, location(ref, 'reading', `${name} ${list === 'items' ? '' : '追加'}${Number(i) + 1}番 選択肢`, raw.indexOf(word)));
+    if (!paper[group]) continue;
+    for (const choice of boxChoices(paper, group)) {
+      const place = choicePlace(paper, group, choice);
+      index('text', choice.word, { ...place, label: place.label + ' 選択肢' });
     }
   }
   paper.jukujikun.forEach(({ word }, i) => {
@@ -386,5 +410,5 @@ export function checkOverlaps(paper: Paper): Overlap[] {
     prose(parseMarkup(p.source), location(ref, 'source', label + ' 出典'));
   });
 
-  return [...comparePrompts(prompts), ...compareGlyphs(glyphs, fragments, paper)];
+  return [...comparePrompts(prompts), ...compareChoices(paper), ...compareGlyphs(glyphs, fragments, paper)];
 }

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { chromium, firefox, webkit } from 'playwright-core';
-import type { Locator, Page } from 'playwright-core';
+import type { BrowserContextOptions, Locator, Page } from 'playwright-core';
 import { preview } from 'vite';
 import { sampleJun1Paper } from '../src/data/sample-jun1.ts';
 import { samplePaper as sitePaper } from '../src/data/sample.ts';
@@ -11,8 +11,8 @@ import { referencePaper } from '../tests/reference.ts';
 import { answerSheet } from '../src/model/answers.ts';
 import { boxChoices } from '../src/model/choices.ts';
 import { parseFile, saveName, serialize } from '../src/model/file.ts';
-import { choiceBoxes } from '../src/model/paper.ts';
-import type { ChoiceBox } from '../src/model/paper.ts';
+import { choiceBoxes, emptyPaper } from '../src/model/paper.ts';
+import type { ChoiceBox, Paper } from '../src/model/paper.ts';
 
 const output = process.env.PROOF_DIR;
 if (output) mkdirSync(output, { recursive: true });
@@ -122,13 +122,6 @@ async function editorialChecks(p: Page) {
   };
   const review = p.locator('.review-items');
   const first = p.locator('[data-field="yomi.0"]');
-  const selected = async (name: string, value: string) => {
-    await p.waitForFunction(({ name, value }) => {
-      const el = document.activeElement;
-      return (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.name === name &&
-        el.value.slice(el.selectionStart!, el.selectionEnd!) === value;
-    }, { name, value });
-  };
   await openReferenceDraft(p);
   await ready(p);
   assert.equal(await p.locator('.overlap-warning').count(), 0);
@@ -141,13 +134,13 @@ async function editorialChecks(p: Page) {
   assert.equal(await p.locator('.section-link .warning').count(), 2);
   await screenshot(p, 'live-clue');
   await inline.getByRole('button', { name: /書き取り 15番/ }).click();
-  await selected('answer', '篝火');
+  await selected(p, 'answer', '篝火');
   await p.locator('[data-field="kaki.14"] .related-fields button').filter({ hasText: '読み 1番' }).click();
-  await selected('text', '篝火');
+  await selected(p, 'text', '篝火');
   await open();
   await button('ヒント 1').click();
   await review.getByRole('button', { name: /書き取り 15番/ }).click();
-  await selected('answer', '篝火');
+  await selected(p, 'answer', '篝火');
   await button('元に戻す').click();
   await button('元に戻す').click();
   await ready(p);
@@ -169,7 +162,7 @@ async function editorialChecks(p: Page) {
   assert.match(await group.locator('.related-fields button').nth(1).innerText(), /読み 4番/);
   await group.locator('summary').press('Enter');
   await group.getByRole('button', { name: '読み 2番' }).click();
-  await selected('text', '憫');
+  await selected(p, 'text', '憫');
   const changed = structuredClone(referencePaper);
   changed.yomi[1] = { ...changed.yomi[0] };
   changed.passages[1].body += '〔宿／やど〕には篝火。';
@@ -182,7 +175,7 @@ async function editorialChecks(p: Page) {
   await p.locator('.review-count button').filter({ hasText: '重複' }).click();
   assert.equal(await review.locator('[data-kind=clue]').count(), 0);
   await review.locator('[data-kind=question]').getByRole('button', { name: /読み 2番/ }).click();
-  await selected('text', '朕、百姓を憂憫して早暮忘れず。');
+  await selected(p, 'text', '朕、百姓を憂憫して早暮忘れず。');
   await p.setViewportSize({ width: 320, height: 568 });
   await button('大問').click();
   await open();
@@ -190,7 +183,7 @@ async function editorialChecks(p: Page) {
   await screenshot(p, 'mobile-overlaps');
   assert(await p.locator('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth));
   await review.getByRole('button', { name: '文章B' }).click();
-  await selected('body', '篝火');
+  await selected(p, 'body', '篝火');
   await screenshot(p, 'mobile-selected');
   assert(await p.locator('.form-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth));
   await p.locator('.files-button').click();
@@ -200,15 +193,48 @@ async function editorialChecks(p: Page) {
   console.log('Live duplicate and clue checks, exact links, mobile passage scroll and nonblocking PDF/JSON passed.');
 }
 
-async function openReferenceDraft(p: Page) {
+async function openReferenceDraft(p: Page, paper: Paper = referencePaper) {
   await p.addInitScript((paper) => {
     const base = 'moshi-v1:/moshi/:';
     if (!localStorage.getItem(base + 'current')) {
       localStorage.setItem(base + 'draft:fixture', JSON.stringify(paper));
       localStorage.setItem(base + 'current', 'fixture');
     }
-  }, referencePaper);
+  }, paper);
   await p.goto(url);
+}
+
+async function selected(p: Page, name: string, text: string, start?: number) {
+  await p.waitForFunction(({ name, text, start }) => {
+    const el = document.activeElement;
+    return (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.name === name &&
+      (start === undefined || el.selectionStart === start) && el.value.slice(el.selectionStart!, el.selectionEnd!) === text;
+  }, { name, text, start });
+}
+
+async function saved(p: Page) {
+  await p.locator('.files-button').click();
+  const { data } = await download(p, p.getByRole('button', { name: /編集データを保存/ }));
+  return parseFile(data.toString()).paper;
+}
+
+async function fakeClipboard(p: Page) {
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => { document.body.dataset.copied = value; },
+    } });
+  });
+}
+
+async function paste(field: Locator, text: string) {
+  return field.evaluate((el, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', value);
+    // Firefox gives constructed ClipboardEvents an empty transfer even when clipboardData is supplied.
+    const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
+    if (!event.clipboardData?.getData('text/plain')) Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+    if (el.dispatchEvent(event)) throw new Error('Paste was not handled');
+  }, text);
 }
 
 async function desktop(p: Page) {
@@ -321,12 +347,10 @@ async function desktop(p: Page) {
   await button('文章Cを削除').click();
   await button('削除').click();
   assert.equal(await p.locator('.article-tabs button[aria-pressed]').count(), referencePaper.passages.length);
-  await file.setInputFiles({ name: 'test.md', mimeType: 'text/markdown', buffer: Buffer.from('# テスト\n## 音読み\n［試験｜しけん］を受ける。') });
-  await p.locator('dialog.messages, dialog .messages').waitFor();
-  await p.keyboard.press('Escape');
-  assert.equal(await answer.inputValue(), 'しけん');
-  await file.setInputFiles({ name: 'passage.md', mimeType: 'text/markdown',
-    buffer: Buffer.from('# 本文\n出典：作者「作品」\n［風｜かぜ］が吹く。') });
+  const short = emptyPaper();
+  short.passages = [{ body: '［風｜かぜ］が吹く。', source: '作者「作品」' }];
+  await file.setInputFiles({ name: 'passage.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...short, yomi: 'x' })) });
   await p.getByRole('dialog', { name: '読み込み結果' }).waitFor();
   await p.keyboard.press('Escape');
   await ready(p);
@@ -351,14 +375,6 @@ async function authoring(p: Page) {
   const upload = async (paper: typeof referencePaper) => p.locator('input[type=file]').setInputFiles({
     name: 'test.json', mimeType: 'application/json', buffer: Buffer.from(serialize(paper)),
   });
-  const select = async (name: string, text: string, start?: number) => {
-    await p.waitForFunction(({ name, text, start }) => {
-      const el = document.activeElement;
-      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || el.name !== name) return false;
-      return (start === undefined || el.selectionStart === start) &&
-        el.value.slice(el.selectionStart!, el.selectionEnd!) === text;
-    }, { name, text, start });
-  };
   const applyRuby = async (where: Locator, reading: string) => {
     await where.getByRole('button', { name: 'ふりがな', exact: true }).click();
     await p.getByRole('dialog').getByRole('textbox', { name: 'ふりがな' }).fill(reading);
@@ -420,11 +436,7 @@ async function authoring(p: Page) {
   assert.equal(await p.locator('.review-target').count(), 2);
   assert.deepEqual(await p.locator('.compare-glyphs b').allInnerTexts(), ['國', '国', '髙']);
   await screenshot(p, 'review');
-  await p.evaluate(() => {
-    Object.defineProperty(navigator, 'clipboard', { value: {
-      writeText: async (value: string) => { document.body.dataset.copied = value; },
-    } });
-  });
+  await fakeClipboard(p);
   await button('標準字体「国」をコピー').click();
   await button('コピーしました').waitFor();
   assert.equal(await p.locator('body').getAttribute('data-copied'), '国');
@@ -433,7 +445,7 @@ async function authoring(p: Page) {
   assert.deepEqual(await p.locator('.variant-row b').allInnerTexts(), ['國', '国']);
   await screenshot(p, 'convert');
   await button('1か所を変換').click();
-  await select('text', '国', 0);
+  await selected(p, 'text', '国', 0);
   assert.equal(await prompt.inputValue(), '国の風と髙と髙。');
   assert.equal(await row.locator('.mark').innerText(), '風');
   await button('元に戻す').click();
@@ -443,21 +455,13 @@ async function authoring(p: Page) {
   await p.locator('.check-button').click();
   await button('漢字 2').click();
   await p.locator('.review-items button').filter({ hasText: '髙' }).click();
-  await select('text', '髙', '國の風と髙と'.length);
+  await selected(p, 'text', '髙', '國の風と髙と'.length);
   await applyRuby(row, 'たか');
   assert.equal(await row.locator('.kanji-issue').count(), 1);
   await row.locator('.kanji-issue').click();
-  await select('text', '國', 0);
+  await selected(p, 'text', '國', 0);
   await prompt.selectText();
-  const paste = async (text: string) => prompt.evaluate((el, value) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData('text/plain', value);
-    // Firefox gives constructed ClipboardEvents an empty transfer even when clipboardData is supplied.
-    const event = new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true });
-    if (!event.clipboardData?.getData('text/plain')) Object.defineProperty(event, 'clipboardData', { value: clipboardData });
-    if (el.dispatchEvent(event)) throw new Error('Full-field paste was not handled');
-  }, text);
-  await paste('［雪］が降る。');
+  await paste(prompt, '［雪］が降る。');
   assert.equal(await row.locator('input').inputValue(), '');
   await button('元に戻す').click();
 
@@ -465,7 +469,7 @@ async function authoring(p: Page) {
   const goi = p.locator('[data-field="goi.items.0"]');
   await goi.locator('[name=meaning]').fill('丂を含む。');
   await goi.locator('.kanji-issue').click();
-  await select('meaning', '丂');
+  await selected(p, 'meaning', '丂');
   await applyRuby(goi, 'こう');
   await p.locator('.section-link').nth(3).click();
   assert(await p.locator('[data-field="yojiKaki.items.4"]').getByRole('button', { name: '下へ移動' }).isDisabled());
@@ -480,21 +484,21 @@ async function authoring(p: Page) {
   await ready(p);
   await button('標準解答').click();
   await p.locator('[data-hit="onkun.0"][data-answer="1"]').click();
-  await select('kun', referencePaper.onkun[0].kun);
+  await selected(p, 'kun', referencePaper.onkun[0].kun);
   await p.locator('[data-field="onkun.0"] .answer-entry').last().getByRole('button', { name: '別解を追加' }).click();
   await p.keyboard.insertText('なお');
   assert.equal(await p.locator('[name=kun]').first().inputValue(), referencePaper.onkun[0].kun + '／なお');
   await button('元に戻す').click();
   await ready(p);
   await p.locator('[data-hit="passages.0"][data-answer="1"]').click();
-  await select('answer.1', '仁恕');
+  await selected(p, 'answer.1', '仁恕');
   await p.locator('[name=source]').fill('髙橋「日本語」');
   await p.locator('.passage-editor .kanji-issue').click();
-  await select('source', '髙');
+  await selected(p, 'source', '髙');
   await applyRuby(p.locator('.passage-editor .prose-field'), 'たか');
   await p.locator('[name="answer.1"]').fill('仁恕／國');
   await p.locator('.passage-editor .kanji-issue').click();
-  await select('answer.1', '國');
+  await selected(p, 'answer.1', '國');
   await ready(p);
   await button('ファイル').click();
   const json = await download(p, p.getByRole('button', { name: /編集データを保存/ }));
@@ -632,6 +636,7 @@ async function drafts(p: Page) {
   assert.equal(await other.locator(first).inputValue(), 'another');
   await other.locator('.files-button').click();
   assert.equal(await other.locator('.draft').count(), 2);
+  assert(await other.locator('.drafts').evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
   const alternate = other.locator('.draft > button:first-child:not([aria-current=true])');
   await alternate.click();
   assert.equal(await other.locator(first).inputValue(), 'いち');
@@ -640,7 +645,8 @@ async function drafts(p: Page) {
   assert.equal(await other.locator(first).inputValue(), 'another');
   const deleteOther = async () => {
     await other.locator('.files-button').click();
-    await other.getByRole('button', { name: '模試を削除' }).click();
+    await other.locator('.draft').filter({ has: other.locator('button:not([aria-current=true]):first-child') })
+      .getByRole('button', { name: '模試を削除' }).click();
     await other.getByRole('dialog', { name: '保存した模試を削除しますか？' }).waitFor();
   };
   await deleteOther();
@@ -741,11 +747,6 @@ async function recovery(p: Page) {
 async function jun1(p: Page) {
   track(p);
   const button = (name: string) => p.getByRole('button', { name, exact: true });
-  const saved = async () => {
-    await p.locator('.files-button').click();
-    const { data } = await download(p, p.getByRole('button', { name: /編集データを保存/ }));
-    return parseFile(data.toString()).paper;
-  };
   const section = (title: string) => p.locator('.section-link').filter({ hasText: title }).click();
   await openReferenceDraft(p);
   await ready(p);
@@ -777,10 +778,27 @@ async function jun1(p: Page) {
   await ready(p);
   assert.equal(await row.locator('.flagged').count(), 0, '一級 kanji are not flagged in 準一級');
   await screenshot(p, 'jun1-goji');
-  const typed = await saved();
+  const typed = await saved(p);
   assert.equal(typed.level, 'jun1');
   assert.deepEqual(typed.kyotsu!.items[0], { first: '空が（　）い。', second: '（　）葉の季節。', answer: '青', reading: 'せい' });
   assert.deepEqual(typed.goji![0], { text: '驟雨で堅康を損なう。', wrong: '堅', right: '健' });
+  await row.locator('textarea').evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(1, 2);
+  });
+  await row.getByRole('button', { name: '誤字に指定' }).click();
+  assert.equal(await row.locator('[name=wrong]').inputValue(), '雨');
+  assert.equal(await row.locator('.mirror .wrong').innerText(), '雨');
+  await section('共通の漢字');
+  const sentence = p.locator('.question-row').nth(1).locator('[name=first]');
+  const blank = p.locator('.question-row').nth(1).getByRole('button', { name: '空欄' }).first();
+  await sentence.fill('空が青い。');
+  await sentence.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 3));
+  await blank.click();
+  await selected(p, 'first', '', 5);
+  assert.equal(await sentence.inputValue(), '空が（　）い。');
+  assert(await blank.isDisabled());
+  await section('誤字訂正');
   await button('一括入力').click();
   await p.locator('dialog textarea').fill('一つ目の文。\t一\t二\n三つ目の文。\t三\t四');
   await button('2問を反映').click();
@@ -795,7 +813,7 @@ async function jun1(p: Page) {
   await p.locator('.files-button').click();
   await button('見本から作成').click();
   await ready(p);
-  assert.deepEqual(await saved(), sampleJun1Paper);
+  assert.deepEqual(await saved(p), sampleJun1Paper);
   await screenshot(p, 'jun1-sample');
   for (let i = 0; i < 10; i++) {
     await p.locator('.section-link').nth(i).click();
@@ -836,6 +854,359 @@ async function jun1(p: Page) {
   }
   await p.close();
   console.log('準一級: new paper, its three sections, sample, choices, ZIP and switching between levels passed.');
+}
+
+async function proofreading(p: Page) {
+  track(p);
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const steps = p.locator('.review-steps');
+  const total = p.locator('.check-button small');
+  const open = () => p.locator('.check-button').click();
+  const paper = structuredClone(referencePaper);
+  for (const i of [0, 3, 7]) paper.yomi[i].answer = 'カナ' + 'アイウエオカキク'[i];
+  paper.jukujikun[2].word = '［海豚｜いるか］';
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  const link = (title: string) => p.locator('.section-link').filter({ hasText: title });
+  assert.equal(await link('熟字訓').locator('.blocked').count(), 1);
+  assert.equal(await link('読み').first().locator('.warning').count(), 1);
+  assert.equal(await p.locator('.check-button .blocked').count(), 1);
+  const before = Number(await total.innerText());
+
+  await open();
+  await button('その他 4').click();
+  await p.locator('.review-target').filter({ hasText: '4番' }).click();
+  await p.locator('[data-field="yomi.3"] :focus').waitFor();
+  assert.match(await steps.innerText(), /3 \/ 4[^]*「カナエ」/);
+  await screenshot(p, 'steps');
+  await button('次の項目').click();
+  await p.locator('[data-field="yomi.7"] :focus').waitFor();
+  await button('前の項目').click();
+  await button('確認済みにして次へ').click();
+  await p.locator('[data-field="yomi.7"] :focus').waitFor();
+  assert.match(await steps.innerText(), /3 \/ 3[^]*「カナク」/);
+  assert.equal(Number(await total.innerText()), before - 1);
+  await p.locator('[data-field="yomi.7"] [name=answer]').fill('かな');
+  await ready(p);
+  await steps.filter({ hasText: '残り2' }).waitFor();
+  await steps.locator('.steps-list').click();
+  assert.equal(await button('その他 2').getAttribute('aria-pressed'), 'true');
+  assert.equal(await p.locator('.review-row').filter({ hasText: '要修正' }).getByRole('button', { name: '確認済みにする' }).count(), 0);
+  await p.keyboard.press('Escape');
+  await button('チェックを終了').click();
+  assert.equal(await steps.count(), 0);
+
+  await p.locator('[data-field="yomi.3"]').getByRole('button', { name: '下へ移動' }).click();
+  await p.reload();
+  await ready(p);
+  assert.equal(await p.locator('[data-field="yomi.4"] .field-warnings').count(), 0);
+  assert.equal(await p.locator('[data-field="yomi.0"] .field-warnings').count(), 1);
+  await open();
+  await button('確認済み 1').click();
+  await p.locator('.review-row').filter({ hasText: '5番' }).getByRole('button', { name: '戻す' }).click();
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('[data-field="yomi.4"] .field-warnings').count(), 1);
+  await button('元に戻す').click();
+  await p.locator('.toast').filter({ hasText: '確認済み' }).waitFor();
+  assert.equal(await p.locator('[data-field="yomi.4"] .field-warnings').count(), 0);
+  assert.equal((await saved(p)).confirmed?.length, 1);
+
+  await link('語選択').click();
+  const { reading } = paper.goi.items[1];
+  await p.locator('[data-field="goi.dummies.0"] input').fill(reading);
+  const same = (ref: string) => p.locator(`[data-field="${ref}"] [data-kind=choice]`);
+  await same('goi.items.1').filter({ hasText: `選択肢「${reading}」が重複しています` }).waitFor();
+  await screenshot(p, 'same-choice');
+  await same('goi.items.1').getByRole('button', { name: '語選択 追加1番' }).click();
+  await selected(p, 'reading', reading);
+  await p.locator('[data-field="goi.dummies.0"] :focus').waitFor();
+  await open();
+  await p.locator('.review-count button').filter({ hasText: '重複' }).click();
+  assert.equal(await p.locator('.review-items [data-kind=choice]').count(), 1);
+  await p.keyboard.press('Escape');
+  await same('goi.dummies.0').getByRole('button', { name: '確認済みにする' }).click();
+  assert.equal(await same('goi.items.1').count(), 0);
+  await p.close();
+  console.log('入力チェック: stepping, remembered list, blocking marks and 確認済み that follow their questions passed.');
+}
+
+async function zooming(p: Page) {
+  track(p);
+  await openReferenceDraft(p);
+  await ready(p);
+  const sheet = p.locator('.paper');
+  const level = async (text: string) => p.waitForFunction((text) => document.querySelector('.zoom-level')!.textContent === text, text);
+  const at = { x: 1000, y: 380 };
+  const spot = async () => {
+    const box = (await sheet.boundingBox())!;
+    return { x: (at.x - box.x) / box.width, y: (at.y - box.y) / box.height, width: box.width };
+  };
+  const steady = async (task: () => Promise<unknown>) => {
+    const before = await spot();
+    await task();
+    await p.waitForFunction((width) => Math.abs(document.querySelector('.paper')!.getBoundingClientRect().width - width) > 1, before.width);
+    const after = await spot();
+    assert(Math.abs(after.x - before.x) * after.width < 2 && Math.abs(after.y - before.y) * after.width < 2,
+      `The page slid while zooming: ${JSON.stringify({ before, after })}`);
+  };
+  const wheel = (by: number) => async () => {
+    await p.keyboard.down('Control');
+    await p.mouse.wheel(0, by);
+    await p.keyboard.up('Control');
+  };
+  await p.mouse.move(at.x, at.y);
+  await steady(() => p.mouse.dblclick(at.x, at.y));
+  await level('200%');
+  for (const by of [-100, -100, 100]) await steady(wheel(by));
+  assert.equal(await p.evaluate(() => visualViewport!.scale), 1);
+  await p.mouse.dblclick(at.x, at.y);
+  await level('100%');
+  await p.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await p.keyboard.press('+');
+  await level('125%');
+  await p.keyboard.press('-');
+  await level('100%');
+  await p.keyboard.press('+');
+  await p.keyboard.press('0');
+  await level('100%');
+  await p.locator('[data-field="yomi.0"] [name=answer]').press('-');
+  await level('100%');
+  const size = p.locator('.print-type');
+  const points = async () => Number((await size.innerText()).match(/[\d.]+/)![0]);
+  const b4 = await points();
+  await p.getByLabel('用紙サイズ').selectOption('A4');
+  assert(await points() < b4);
+
+  await p.getByRole('button', { name: 'プレビューを広げる' }).click();
+  await p.mouse.move(700, 450);
+  await p.locator('[data-hit="yomi.4"]').dblclick();
+  await level('200%');
+  await p.waitForTimeout(350);
+  assert.equal(await p.locator('.preview.expanded').count(), 1, 'A double click does not leave the expanded preview');
+  await p.locator('[data-hit="yomi.4"]').click();
+  await p.locator('[data-field="yomi.4"] :focus').waitFor();
+  await p.close();
+  console.log('Zoom by wheel, double click and keys stays on the spot; the type size follows the paper size.');
+}
+
+async function assertMarksDoNotMoveText(p: Page) {
+  const [numbered, plain] = await p.evaluate(() => {
+    const mirror = document.querySelector('.passage-body .mirror')!;
+    const places = () => {
+      const nodes = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const found: number[] = [];
+      while (nodes.nextNode()) for (let i = 0; i < nodes.currentNode.textContent!.length; i++) {
+        range.setStart(nodes.currentNode, i);
+        range.setEnd(nodes.currentNode, i + 1);
+        const box = range.getBoundingClientRect();
+        found.push(box.left, box.top);
+      }
+      return found;
+    };
+    const before = places();
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = '.mirror * { all: unset !important; } .mirror *::before { content: none !important; }';
+    const after = places();
+    style.remove();
+    return [before, after];
+  });
+  assert(numbered.length > 1000);
+  assert.deepEqual(numbered, plain, `Marks move the text at ${p.viewportSize()!.width}px`);
+}
+
+async function passageEditing(p: Page) {
+  track(p);
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const paper = structuredClone(referencePaper);
+  paper.passages = [
+    { body: '庭のスミに梅が咲く。風がカオる。\n〔宿／やど〕に着く。', source: '某「庭の記」' },
+    { body: '［雪｜ゆき］が【フ｜降】る。', source: '某「雪の記」' },
+  ];
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  await p.locator('.section-link').last().click();
+  const body = p.locator('[name=body]');
+  const select = (word: string) => body.evaluate((el: HTMLTextAreaElement, word) => {
+    el.focus();
+    el.setSelectionRange(el.value.indexOf(word), el.value.indexOf(word) + word.length);
+  }, word);
+  const text = await body.inputValue();
+  await select('スミ');
+  await p.keyboard.press('Control+u');
+  await p.locator('[name="answer.0"]:focus').waitFor();
+  await p.keyboard.insertText('隅');
+  await p.keyboard.press('Enter');
+  await selected(p, 'body', '', text.indexOf('スミ') + 2);
+  await select('梅');
+  await p.keyboard.press('Control+i');
+  await p.locator('[name="answer.1"]:focus').waitFor();
+  await p.keyboard.insertText('うめ');
+  await p.keyboard.press('Enter');
+  await selected(p, 'body', '', text.indexOf('梅') + 1);
+  await select('カオ');
+  await p.keyboard.press('Control+u');
+  await p.locator('[name="answer.2"]:focus').waitFor();
+  await p.keyboard.insertText('薫');
+  assert.equal(await p.locator('.passage-answer.active .passage-word').innerText(), 'カオ');
+  assert.equal(await p.locator('.mirror .mark.active').innerText(), 'カオ');
+  assert.deepEqual(await p.locator('.mirror .mark').evaluateAll((all) => all.map((el) => (el as HTMLElement).dataset.number)), ['1', 'ア', '2']);
+  await p.locator('.passage-word').first().click();
+  await selected(p, 'body', 'スミ');
+  await p.locator('.mirror .mark').nth(1).scrollIntoViewIfNeeded();
+  const mark = (await p.locator('.mirror .mark').nth(1).boundingBox())!;
+  await p.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await p.locator('.passage-answer.active').filter({ hasText: '梅' }).waitFor();
+  await screenshot(p, 'passage-marks');
+
+  await p.locator('.passage-body .ruby-list button').filter({ hasText: 'やど' }).click();
+  await p.getByRole('dialog').getByRole('textbox', { name: 'ふりがな' }).fill('しゅく');
+  await button('適用').click();
+  await button('文章AとBを入れ替え').click();
+  assert.equal(await p.locator('.article-tabs [aria-pressed=true]').innerText(), '文章B');
+  const { passages } = await saved(p);
+  assert.deepEqual(passages, [paper.passages[1],
+    { body: '庭の【スミ｜隅】に［梅｜うめ］が咲く。風が【カオ｜薫】る。\n〔宿／しゅく〕に着く。', source: '某「庭の記」' }]);
+  await body.fill('春のスミと梅の花がカオる夕べ。'.repeat(40));
+  for (const word of ['スミ', '梅']) {
+    await select(word);
+    await p.keyboard.press(word === '梅' ? 'Control+i' : 'Control+u');
+  }
+  for (const width of [320, 361, 402, 768, 930, 1101, 1366]) {
+    await p.setViewportSize({ width, height: 740 });
+    await assertMarksDoNotMoveText(p);
+  }
+  await p.close();
+  console.log('Passages: shortcuts, answer and back, linked numbers, ruby chips, moving and exact overlay passed.');
+}
+
+async function finding(p: Page) {
+  track(p);
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const dialog = p.getByRole('dialog', { name: '問題を検索' });
+  const query = dialog.getByRole('combobox');
+  const paper = structuredClone(referencePaper);
+  paper.yomi[4].text = '國の［宝｜たから］。';
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  const chosen = await p.locator('[data-field="yomi.4"] textarea').inputValue();
+  await p.keyboard.press('Control+k');
+  await query.fill('国の宝');
+  await dialog.getByRole('option').filter({ hasText: '國の宝' }).waitFor();
+  await screenshot(p, 'search');
+  await p.keyboard.press('Enter');
+  await selected(p, 'text', chosen.slice(0, 3));
+  await p.keyboard.press('Control+f');
+  assert.equal(await query.inputValue(), chosen.slice(0, 3));
+  await query.fill('書き取り20');
+  assert.equal(await dialog.getByRole('option').count(), 1);
+  await p.keyboard.press('Enter');
+  await p.locator('[data-field="kaki.19"] :focus').waitFor();
+  await p.keyboard.press('Control+k');
+  await query.fill('存在しない語');
+  await dialog.getByText('見つかりませんでした').waitFor();
+  await p.keyboard.press('Escape');
+
+  await p.locator('.section-link').first().click();
+  await p.locator('[data-field="yomi.19"] [name=answer]').press('Enter');
+  await p.locator('.next-section:focus').waitFor();
+  await p.keyboard.press('Enter');
+  await p.locator('[data-field="yomi.20"] textarea:focus').waitFor();
+  await p.locator('.next-section').click();
+  assert.equal(await p.locator('.editor h1').innerText(), '書き取り');
+  await p.locator('.section-link').last().click();
+  await p.locator('.article-tabs button').nth(paper.passages.length - 1).click();
+  await button('入力チェックを開く').click();
+  await p.locator('dialog.review[open]').waitFor();
+  await p.keyboard.press('Escape');
+
+  await p.locator('.section-link').first().click();
+  await p.locator('[data-field="yomi.2"] [name=answer]').fill('変更');
+  await p.locator('.section-link').nth(4).click();
+  await p.keyboard.press('Control+z');
+  await p.locator('.toast').filter({ hasText: '読み　3番を元に戻しました' }).waitFor();
+  assert.equal(await p.locator('[data-field="yomi.2"] [name=answer]').inputValue(), paper.yomi[2].answer);
+
+  await p.locator('.section-link').nth(2).click();
+  const choices = await p.locator('.choice-summary').innerText();
+  await button('シャッフル').click();
+  await p.locator('.section-link').first().click();
+  await p.keyboard.press('Control+z');
+  await p.locator('.toast').filter({ hasText: '語選択　選択肢の順番を元に戻しました' }).waitFor();
+  assert.equal(await p.locator('.choice-summary').innerText(), choices);
+  await p.locator('.section-link').first().click();
+
+  await fakeClipboard(p);
+  await button('表をコピー').click();
+  await p.locator('.toast').filter({ hasText: '20問をコピー' }).waitFor();
+  const table = (await p.locator('body').getAttribute('data-copied'))!;
+  assert.equal(table.split('\n').length, 20);
+  await paste(p.locator('[data-field="yomi.0"] textarea'), table);
+  assert.equal(await p.locator('.paste-preview tbody tr').count(), 20);
+  assert.equal(await p.locator('.paste-preview .replaced').count(), 0);
+  await button('キャンセル').click();
+  await paste(p.locator('[data-field="yomi.1"] [name=answer]'), 'いち\n\nさん');
+  assert.equal(await p.getByLabel('開始列').inputValue(), '1');
+  assert.equal(await p.locator('.paste-preview .replaced').count(), 2);
+  await button('2問を反映').click();
+  const now = await saved(p);
+  assert.deepEqual(now.yomi.slice(1, 4), [{ ...paper.yomi[1], answer: 'いち' }, paper.yomi[2], { ...paper.yomi[3], answer: 'さん' }]);
+  await p.close();
+  console.log('Search, next section, undo across sections, table copy and column paste passed.');
+}
+
+async function dropping(p: Page) {
+  track(p);
+  const drag = (type: string, files: [name: string, text: string][]) => p.evaluate(({ type, files }) => {
+    const dataTransfer = new DataTransfer();
+    for (const [name, text] of files) dataTransfer.items.add(new File([text], name));
+    return document.querySelector('.editor')!.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+  }, { type, files });
+  const title = (text: string) => p.locator('.document-title').filter({ hasText: text }).waitFor();
+  await openReferenceDraft(p);
+  await ready(p);
+  const dropped = structuredClone(referencePaper);
+  dropped.meta.title = '落とした模試';
+  const file: [string, string] = ['paper.json', serialize(dropped)];
+  assert.equal(await drag('dragover', [file]), false);
+  await p.locator('.drop-target').waitFor();
+  await screenshot(p, 'drop');
+  assert.equal(await drag('drop', [file]), false);
+  await title('落とした模試');
+  assert.equal(await p.locator('.drop-target').count(), 0);
+  const refused = async (files: [string, string][], reason: RegExp) => {
+    await drag('drop', files);
+    assert.match(await p.getByRole('dialog', { name: '読み込みエラー' }).innerText(), reason);
+    await p.keyboard.press('Escape');
+    await title('落とした模試');
+  };
+  await refused([['paper.md', '# 試作\n\n## 熟字訓\n土産（みやげ）']], /模試のデータではない/);
+  await refused([file, file], /1つずつ/);
+  await p.locator('.check-button').click();
+  await p.locator('dialog.review[open]').waitFor();
+  assert.equal(await drag('drop', [['other.json', serialize(referencePaper)]]), false, 'The browser must not open a file dropped on a dialog');
+  await p.keyboard.press('Escape');
+  await title('落とした模試');
+  assert.equal(await p.evaluate(() => {
+    const event = new DragEvent('dragover', { dataTransfer: new DataTransfer(), bubbles: true, cancelable: true });
+    return document.querySelector('textarea')!.dispatchEvent(event);
+  }), true, 'Text can still be dragged within the page');
+
+  await p.locator('.files-button').click();
+  const current = p.locator('.draft').filter({ hasText: '落とした模試' });
+  assert.match(await current.innerText(), /130 \/ 130問/);
+  await current.getByRole('button', { name: '模試を削除' }).click();
+  await p.getByRole('button', { name: '削除', exact: true }).click();
+  await title(referencePaper.meta.title);
+  await p.locator('.files-button').click();
+  assert.equal(await p.locator('.draft').count(), 1);
+  await p.getByRole('button', { name: '模試を削除' }).click();
+  await p.getByRole('button', { name: '削除', exact: true }).click();
+  await title('無題の模試');
+  await p.reload();
+  await ready(p);
+  await p.close();
+  console.log('Dropping a file, refusing others and deleting the open draft passed.');
 }
 
 async function importFiles(p: Page, files: string[]) {
@@ -919,19 +1290,33 @@ try {
   const browser = await { chromium, firefox, webkit }[engine].launch({ executablePath });
   console.log(engine, browser.version());
   try {
-    await publishedSample(await browser.newPage({ locale: 'ja-JP' }));
-    await editorialChecks(await browser.newPage({ viewport: { width: 1366, height: 820 }, locale: 'ja-JP' }));
-    await desktop(await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' }));
-    await authoring(await browser.newPage({ viewport: { width: 1366, height: 820 }, locale: 'ja-JP' }));
-    await arrangeChoices(await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' }));
-    await jun1(await browser.newPage({ viewport: { width: 1366, height: 820 }, locale: 'ja-JP' }));
-    await mobile(await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: engine !== 'firefox', hasTouch: true, locale: 'ja-JP' }));
-    const shared = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
-    await drafts(await shared.newPage());
-    await shared.close();
-    await recovery(await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' }));
+    const desk = { viewport: { width: 1366, height: 820 } };
     const files = process.argv.slice(2);
-    if (files.length) await importFiles(await browser.newPage({ viewport: { width: 1366, height: 820 }, locale: 'ja-JP' }), files);
+    const scenarios: [(p: Page) => Promise<void>, BrowserContextOptions?][] = [
+      [desktop, { viewport: { width: 1440, height: 900 } }],
+      [authoring, desk],
+      [arrangeChoices, { viewport: { width: 1280, height: 800 } }],
+      [jun1, desk],
+      [editorialChecks, desk],
+      [publishedSample],
+      [mobile, { viewport: { width: 390, height: 844 }, isMobile: engine !== 'firefox', hasTouch: true }],
+      [drafts, { viewport: { width: 1280, height: 800 } }],
+      [recovery, { viewport: { width: 1280, height: 800 } }],
+      [proofreading, desk],
+      [zooming, desk],
+      [passageEditing, desk],
+      [finding, desk],
+      [dropping, desk],
+      ...files.length ? [[(p: Page) => importFiles(p, files), desk] as [(p: Page) => Promise<void>, BrowserContextOptions]] : [],
+    ];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let next = scenarios.shift(); next; next = scenarios.shift()) {
+        const [scenario, options] = next;
+        const context = await browser.newContext({ locale: 'ja-JP', ...options });
+        await scenario(await context.newPage()).catch((e: Error) => failures.push(`${scenario.name}: ${e.stack}`));
+        await context.close();
+      }
+    }));
     assert.deepEqual(failures, []);
   } finally {
     await browser.close();

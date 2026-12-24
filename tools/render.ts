@@ -1,6 +1,6 @@
 /**
  * Renders a paper without the browser, with the code the site uses:
- *   node tools/render.ts paper.json out/         question and answer PDFs (JSON or Markdown)
+ *   node tools/render.ts paper.json out/         question and answer PDFs
  *   node tools/render.ts --sample out/           the built-in sample (--level jun1: of 準一級)
  *   options: --paper A4|B4 (default B4), --items  also write the drawing list as JSON
  */
