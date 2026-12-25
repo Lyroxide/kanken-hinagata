@@ -87,6 +87,8 @@
 .article-tabs:has(button:nth-child(6)) span { display: none; }
 .form-scroll {
   border-top: 1px solid var(--line);
+  /* Chromium can composite the list when the scroller itself has an opaque background. */
+  background: var(--paper);
   overflow-y: auto;
   overscroll-behavior: contain;
   flex: 1;

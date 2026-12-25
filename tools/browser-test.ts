@@ -97,7 +97,10 @@ async function checkContrast(p: Page, dark: boolean) {
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
     const style = (selector: string, pseudo?: string) => getComputedStyle(document.querySelector(selector)!, pseudo);
-    return [['.mirror', '.editor'], ['.points', '.editor'], ['.field'], ['.section-link[aria-current]'],
+    if (style('.form-scroll').backgroundColor !== style('.editor').backgroundColor) {
+      throw new Error('The question list must paint its own editor background for composited scrolling');
+    }
+    return [['.mirror', '.form-scroll'], ['.points', '.editor'], ['.field'], ['.section-link[aria-current]'],
       ['.export-button'], ['.print-type', '.preview'], ['.add-answer', '.add-answer', '::after']].map(([text, surface = text, pseudo]) => {
       const ink = luminance(style(text, pseudo).color);
       const paper = luminance(style(surface, pseudo).backgroundColor);
@@ -1104,7 +1107,9 @@ async function resizing(p: Page) {
     const x = box.x + box.width / 2;
     await p.mouse.move(x, 400);
     await p.mouse.down();
-    await p.mouse.move(x + by, 420, { steps: 8 });
+    // Firefox reports clientX=0 for synthetic moves outside the viewport.
+    const target = Math.max(1, Math.min(x + by, p.viewportSize()!.width - 1));
+    await p.mouse.move(target, 420, { steps: 8 });
     await p.mouse.up();
   };
   const original = await width('.editor');
