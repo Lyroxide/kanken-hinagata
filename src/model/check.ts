@@ -198,6 +198,12 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
     report.plain(jukugo, kunWord);
     report.hiragana('音読み', on);
     report.hiragana('訓読み', kun);
+    for (const word of alternatives(jukugo)) {
+      const inWord = new Set(standardKanji(word));
+      for (const other of alternatives(kunWord)) {
+        if (!standardKanji(other).some((ch) => inWord.has(ch))) report.warn(`の「${word}」と「${other}」に共通の漢字がありません`);
+      }
+    }
   });
 
   tairui.items.forEach(({ word, answer, reading }, i) => {
@@ -223,6 +229,8 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
 
 type At = (section: Section, ref: string, who?: string, subject?: string) => Report;
 
+const standardKanji = (text: string) => Array.from(kanjiIn(text), (m) => standardForm(m[0]));
+
 const notJouyou = (text: string) => Array.from(kanjiIn(text), (m) => m[0]).find((ch) => levelOf(ch) !== 'jouyou');
 
 const isKanji = (text: string) => graphemes(text).length === 1 && KANJI.test(text);
@@ -237,7 +245,7 @@ function checkKyotsu({ kyotsu }: Jun1Paper, at: At) {
       if (text.trim() && !blanks) report.missing(`の${name}の文に空欄（　）がありません`);
       if (blanks > 1) report.warn(`の${name}の文に空欄が${blanks}か所あります。1か所だけにしてください`);
     }
-    const shown = new Set(Array.from(kanjiIn(first + second), (m) => standardForm(m[0])));
+    const shown = new Set(standardKanji(first + second));
     for (const kanji of alternatives(answer)) {
       if (!isKanji(kanji)) report.warn(`の答え「${kanji}」が漢字一字ではありません`);
       else if (notJouyou(kanji)) report.warn(`の答え「${kanji}」は常用漢字ではありません`);
@@ -256,8 +264,7 @@ function checkGoji({ goji }: Jun1Paper, at: At) {
       if (!isKanji(kanji)) report.warn(`の「${kanji}」が漢字一字ではありません`);
     }
     if (!isKanji(wrong.trim()) || !text.trim()) return;
-    const found = Array.from(kanjiIn(inlineText(text).text), (m) => standardForm(m[0]))
-      .filter((ch) => ch === standardForm(wrong.trim())).length;
+    const found = standardKanji(inlineText(text).text).filter((ch) => ch === standardForm(wrong.trim())).length;
     if (!found) report.warn(`の誤字「${wrong.trim()}」が問題文にありません`);
     if (found > 1) report.warn(`の誤字「${wrong.trim()}」が問題文に${found}か所あります`);
     if (alternatives(right).includes(wrong.trim())) report.warn('の誤字と正しい漢字が同じです');

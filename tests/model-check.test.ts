@@ -113,6 +113,18 @@ test('words and boxes', () => {
   expect(progress(paper).goi).toEqual({ done: 4, total: 5 });
 });
 
+test('both words of an 音訓 question use the same kanji', () => {
+  const pair = (jukugo: string, kunWord: string) => ({ jukugo, on: 'おん', kunWord, kun: 'くん' });
+  paper.onkun = [pair('清流', '凋む'), pair('健勝', 'すぐれる'), pair('冬至／夏日', '至る'), pair('國語', '国'), pair('繋\u{e0100}留', '繫ぐ')];
+  expect(problems().filter((p) => p.includes('共通'))).toEqual([
+    'warning onkun.0 アの「清流」と「凋む」に共通の漢字がありません',
+    'warning onkun.1 イの「健勝」と「すぐれる」に共通の漢字がありません',
+    'warning onkun.2 ウの「夏日」と「至る」に共通の漢字がありません',
+  ]);
+  paper.onkun = [pair('冬至／夏至', '至る'), pair('侃々', '侃い'), pair('清流', ''), pair('', '清い'), pair('', '')];
+  expect(problems().filter((p) => p.includes('共通'))).toEqual([]);
+});
+
 test('passages', () => {
   paper.passages[0] = { body: '【スミ】の【はな｜花】と【カゼ｜かぜ】。', source: '' };
   paper.passages[1].body += '［梅｜ウメ］';
