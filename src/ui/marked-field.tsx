@@ -118,13 +118,14 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     const writing = mode === 'kaki' && !!reading;
     const next = mode === 'ruby' ? rubyText(source, range, reading)
       : writing ? writingText(source, range, reading, !!style) : markText(source, range, mode, !!style);
-    if (next !== source || picker) restore.current = range.end + inlineText(next).text.length - value.length;
+    const caret = range.end + inlineText(next).text.length - value.length;
+    if (next !== source || picker) restore.current = caret;
     if (marks && mode !== 'ruby' && !writing) {
       const added = inlineText(next).annotations.filter(({ part }) => part.kind === 'mark')
-        .findIndex(({ part, start, end }) => part.kind === 'mark' && part.style === mode && start <= range.start && range.end <= end);
+        .findIndex(({ part, start, end }) => part.kind === 'mark' && part.style === mode && start <= range.start && caret <= end);
       if (added >= 0) {
         restore.current = null;
-        marks.added(added, range.end);
+        marks.added(added, caret);
       }
     }
     onChange(next, false);
@@ -171,7 +172,8 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   };
   const describe = (mode: Mode) => mode === 'ruby' ? withKeys('選択した文字にふりがなを付ける', RUBY_KEYS)
     : withKeys(mode === 'yomi' ? '選択した文字の傍線を付け外し'
-      : style ? '傍線部を指定。漢字は読みを入力。カタカナが1か所なら自動' : '選択した文字の傍線を付け外し。漢字は読みを入力',
+      : style ? '傍線部を指定。漢字は読みを入力、ひらがなはカタカナに変換。カタカナが1か所なら自動'
+        : '選択した文字の傍線を付け外し。漢字は読みを入力、ひらがなはカタカナに変換',
       style ? 'Ctrl+U' : PASSAGE_KEYS[mode]);
   const shortcutMode = (e: KeyboardEvent): Mode | undefined => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -281,7 +283,8 @@ function WordDialog({ source, mode, range, single, close, apply }: {
   const automatic = single && mode === 'kaki' && (text.match(/[ァ-ヺー]+/g) ?? []).length === 1 && /^[ァ-ヺー]+$/.test(target);
   const remove = !ruby && !automatic && existing?.kind === 'mark' && existing.style === mode;
   const writing = mode === 'kaki' && !remove && KANJI.test(target);
-  const kana = toKatakana(reading);
+  const kana = toKatakana(writing ? reading : target);
+  const converts = mode === 'kaki' && !remove && !writing && !!kana && kana !== target.trim();
   const valid = start >= 0 && !!target.trim() && !/[\n【】［］〔〕｜|]/.test(target) && !((ruby || writing) && /[／/]/.test(target)) &&
     (!ruby || (!overlaps && !/[【】［］〔〕\n]/.test(reading)));
   const ready = valid && (ruby ? !!reading.trim() : !writing || !!kana);
@@ -332,6 +335,7 @@ function WordDialog({ source, mode, range, single, close, apply }: {
               spellcheck={false} autoComplete="off" onInput={(e) => setReading(e.currentTarget.value)} /></label>
             {valid && <p class="word-result">{single ? '問題文' : '本文'}は{kana ? <b>{kana}</b> : 'カタカナの読み'}、答えは<b>{target.trim()}</b>になります。</p>}
           </>}
+          {converts && valid && <p class="word-result">{single ? '問題文' : '本文'}は<b>{kana}</b>になります。</p>}
           {replacing && <p class="error">選択範囲にある傍線と答えが置き換わります。</p>}
           {target && !valid && <p class="error">{ruby && overlaps ? '傍線とふりがなは重ねられません。' : '本文中の文字を指定してください。'}</p>}
         </div>

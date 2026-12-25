@@ -82,9 +82,10 @@ export function markWriting(text: string, start: number, end: number, reading: s
 }
 
 function wrap({ text, start, end }: Edit, style?: MarkStyle): Edit {
-  const word = text.slice(start, end);
+  const selected = text.slice(start, end);
+  const word = style === 'kaki' ? toKatakana(selected) ?? selected : selected;
   const [open, close] = BRACKETS[style ?? (KATAKANA.test(word) ? 'kaki' : 'yomi')];
-  return { text: text.slice(0, start) + open + word + close + text.slice(end), start: start + 1, end: end + 1 };
+  return { text: text.slice(0, start) + open + word + close + text.slice(end), start: start + 1, end: start + 1 + word.length };
 }
 
 export function setMarkAnswer(text: string, markIndex: number, answer: string): string {

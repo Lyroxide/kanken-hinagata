@@ -46,6 +46,16 @@ test('leaves alone what cannot be marked', () => {
   for (const shown of ['一行目|の終\n次|の行', '閉じ|ない［括弧|', '| |']) expect(mark(shown)).toBe(shown);
 });
 
+test('turns hiragana into katakana when it becomes a 書き取り', () => {
+  expect(mark('窓を|たた|く雨', 'kaki')).toBe('窓を【|タタ|】く雨');
+  expect(mark('窓を| たた　|く雨', 'kaki')).toBe('窓を 【|タタ|】　く雨');
+  expect(mark('|ｶﾞﾗｽ|の窓', 'kaki')).toBe('【|ガラス|】の窓');
+  expect(mark('窓を［た|た｜たた］く雨', 'kaki')).toBe('窓を【|タタ|】く雨');
+  expect(mark('【アメ】が窓を|たた|く', 'kaki', { single: true })).toBe('アメが窓を【|タタ|】く');
+  expect(mark('窓を|たた|く雨', 'yomi')).toBe('窓を［|たた|］く雨');
+  expect(mark('窓を|叩く|雨', 'kaki')).toBe('窓を【|叩く|】雨');
+});
+
 test('turns a word into a 書き取り whose answer is the word itself', () => {
   const write = (shown: string, reading: string, options?: { single: boolean }) => show(markWriting(...parse(shown), reading, options));
   expect(write('和宮の|降嫁|を奏請', 'こうか')).toBe('和宮の【|コウカ|｜降嫁】を奏請');
