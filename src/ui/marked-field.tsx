@@ -1,17 +1,28 @@
-import { ChevronLeft, ChevronRight, Languages, Underline, Waves } from 'lucide-preact';
+import { ArrowRight, Languages, Trash2, Underline, Waves, X } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { toKatakana, WORD } from '../model/edit.ts';
-import { editInline, inlineText, markText, rubyText, writingText } from '../model/inline.ts';
+import { annotate, editInline, inlineText, markText, rubyText, writingText } from '../model/inline.ts';
 import type { Annotation, Range } from '../model/inline.ts';
 import { kanjiIn, partIssues, standardForm } from '../model/kanji.ts';
 import type { CharacterIssue } from '../model/kanji.ts';
 import { alternatives, parseMarkup, parseQuestion } from '../model/markup.ts';
 import type { MarkStyle } from '../model/markup.ts';
-import { Dialog, IconButton, withKeys } from './controls.tsx';
+import { IconButton, Notify, withKeys } from './controls.tsx';
 import { PaperLevel } from './sections.ts';
 
 type Mode = MarkStyle | 'ruby';
+type Touched = Mode | 'text' | 'mixed' | null;
+
+interface Asked {
+  source: string;
+  mode: Mode;
+  range: Range;
+  word: string;
+  asks: boolean;
+  replaces: boolean;
+  known: string;
+}
 
 type ProseName = 'source' | 'meaning' | 'first' | 'second' | 'text';
 const NEXT: Partial<Record<ProseName, string>> = { source: 'body', first: 'second' };
@@ -50,6 +61,7 @@ const RUBY_KEYS = 'Ctrl+Shift+F';
 const PASSAGE_KEYS = { kaki: 'Ctrl+U', yomi: 'Ctrl+I' };
 const SHOWN_RUBY = 12;
 const KANJI = /\p{Script=Han}/u;
+const mixesKana = (word: string) => KANJI.test(word) && /\p{Script=Hiragana}/u.test(word);
 
 export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange' | 'tool' | 'wrong'> & { name: ProseName }) {
   return <div class="prose-field"><span>{props.label}</span><MarkedField {...props} /></div>;
@@ -89,27 +101,57 @@ function RubyList({ words, edit }: { words: Annotation[]; edit: (range: Range) =
   );
 }
 
+const holds = ({ part, start, end }: Annotation, range: Range) => {
+  if (range.start === range.end) return start < range.start && range.end < end;
+  const automatic = part.end - part.start === part.text.length;
+  return automatic ? start === range.start && range.end === end : start <= range.start && range.end <= end;
+};
+const meets = (a: Range, b: Range) => a.start < b.end && b.start < a.end;
+
 export function MarkedField({ source, label, name, style, placeholder, onChange, children, tool, wrong = '', marks }: Props) {
+  const notify = useContext(Notify);
   const area = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
-  const [picker, setPicker] = useState<{ mode: Mode; range: Range } | null>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [touched, setTouched] = useState<Touched>(null);
   const [composition, setComposition] = useState<string | null>(null);
-  const restore = useRef<number | null>(null);
+  const restore = useRef<Range | null>(null);
   const composing = useRef(false);
+  const asking = asked?.source === source ? asked : null;
   useLayoutEffect(() => {
-    if (restore.current === null || picker) return;
+    if (!restore.current || asking) return;
     area.current?.focus({ preventScroll: true });
-    area.current?.setSelectionRange(restore.current, restore.current);
+    area.current?.setSelectionRange(restore.current.start, restore.current.end);
     restore.current = null;
-  }, [source, picker]);
+  }, [source, asking]);
   const parts = style ? parseQuestion(source, style) : parseMarkup(source);
   const passage = !style && !name;
   const jun1 = useContext(PaperLevel) === 'jun1';
   const issues = partIssues(parts, jun1);
   const value = parts.map((part) => part.text).join('');
-  const { annotations } = inlineText(source);
+  const annotations = annotate(parts);
   const markRanges = annotations.filter(({ part }) => part.kind === 'mark');
   const wrongKanji = alternatives(wrong).map(standardForm);
+  const selection = (): Range => ({ start: area.current!.selectionStart, end: area.current!.selectionEnd });
+  const touch = () => {
+    const range = selection();
+    const part = annotations.find((a) => holds(a, range))?.part;
+    const text = value.slice(range.start, range.end);
+    setTouched(part ? part.kind === 'mark' ? part.style : 'ruby'
+      : !text.trim() || text.includes('\n') || mixesKana(text) ? null
+      : annotations.some((a) => meets(a, range)) ? 'mixed' : 'text');
+  };
+  const follow = useRef(touch);
+  follow.current = touch;
+  useLayoutEffect(() => {
+    if (!focused) return setTouched(null);
+    const moved = () => follow.current();
+    moved();
+    document.addEventListener('selectionchange', moved);
+    return () => document.removeEventListener('selectionchange', moved);
+  }, [source, focused]);
   const edit = (el: HTMLTextAreaElement) => {
     const raw = editInline(source, el.value, el.selectionEnd);
     if (raw !== source) onChange(raw, true);
@@ -119,7 +161,7 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     const next = mode === 'ruby' ? rubyText(source, range, reading)
       : writing ? writingText(source, range, reading, !!style) : markText(source, range, mode, !!style);
     const caret = range.end + inlineText(next).text.length - value.length;
-    if (next !== source || picker) restore.current = caret;
+    if (next !== source || asking) restore.current = { start: caret, end: caret };
     if (marks && mode !== 'ruby' && !writing) {
       const added = inlineText(next).annotations.filter(({ part }) => part.kind === 'mark')
         .findIndex(({ part, start, end }) => part.kind === 'mark' && part.style === mode && start <= range.start && caret <= end);
@@ -129,7 +171,7 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
       }
     }
     onChange(next, false);
-    setPicker(null);
+    setAsked(null);
   };
   const runTool = ({ run }: FieldTool) => {
     const el = area.current!;
@@ -137,11 +179,11 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     const start = document.activeElement === el ? el.selectionStart : end;
     const next = run(value, { start, end });
     if (!next) return;
-    restore.current = next.caret;
+    restore.current = { start: next.caret, end: next.caret };
     onChange(editInline(source, next.text, next.caret), false);
   };
   const enterMark = () => {
-    const { selectionStart: start, selectionEnd: end } = area.current!;
+    const { start, end } = selection();
     const at = markRanges.findIndex((mark) => mark.start <= start && end <= mark.end);
     marks?.enter(at < 0 ? null : at);
   };
@@ -150,31 +192,46 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
       [...mark.getClientRects()].some((box) => box.left <= x && x <= box.right && box.top <= y && y <= box.bottom));
     marks?.point(at < 0 ? null : at);
   };
-  const format = (mode: Mode) => {
-    const el = area.current!;
-    const range = { start: el.selectionStart, end: el.selectionEnd };
-    const current = annotations.find((a) => a.start <= range.start && a.end >= range.end &&
-      (range.end > range.start || (a.start < range.start && a.end > range.start)));
-    if (range.start === range.end) {
-      const word = document.activeElement === el && [...value.matchAll(WORD)]
-        .find((m) => m.index <= range.start && range.start <= m.index + m[0].length);
-      if (current) Object.assign(range, { start: current.start, end: current.end });
-      else if (word) Object.assign(range, { start: word.index, end: word.index + word[0].length });
-    }
-    const replacesAnswers = passage && annotations.some((a) => a.part.kind === 'mark' && a.part.answer &&
-      a.start < range.end && range.start < a.end &&
-      (a.part.style !== mode || !(a.start <= range.start && a.end >= range.end)));
-    const selected = value.slice(range.start, range.end);
-    const asksReading = mode === 'kaki' && KANJI.test(selected) && !(current?.part.kind === 'mark' && current.part.style === mode);
-    if (mode === 'ruby' || asksReading || replacesAnswers || !selected || selected.includes('\n')) {
-      setPicker({ mode, range });
-    } else apply(mode, range);
+  const chosenWord = (): Range | undefined => {
+    if (document.activeElement !== area.current && !tools.current?.contains(document.activeElement)) return;
+    const range = selection();
+    if (range.start < range.end) return value.slice(range.start, range.end).trim() ? range : undefined;
+    const word = annotations.find((a) => holds(a, range));
+    if (word) return { start: word.start, end: word.end };
+    const run = [...value.matchAll(WORD)].find((m) => m.index <= range.start && range.start <= m.index + m[0].length);
+    return run && { start: run.index, end: run.index + run[0].length };
   };
-  const describe = (mode: Mode) => mode === 'ruby' ? withKeys('選択した文字にふりがなを付ける', RUBY_KEYS)
-    : withKeys(mode === 'yomi' ? '選択した文字の傍線を付け外し'
-      : style ? '傍線部を指定。漢字は読みを入力、ひらがなはカタカナに変換。カタカナが1か所なら自動'
-        : '選択した文字の傍線を付け外し。漢字は読みを入力、ひらがなはカタカナに変換',
-      style ? 'Ctrl+U' : PASSAGE_KEYS[mode]);
+  const format = (mode: Mode, chosen = chosenWord()) => {
+    if (!chosen) return notify('先に文字を選択してください。');
+    const current = annotations.find((a) => holds(a, chosen));
+    const editsRuby = mode === 'ruby' && current?.part.kind === 'ruby';
+    const range = editsRuby ? { start: current.start, end: current.end } : chosen;
+    const word = value.slice(range.start, range.end);
+    const removes = mode !== 'ruby' && current?.part.kind === 'mark' && current.part.style === mode;
+    const asks = mode === 'ruby' || (mode === 'kaki' && !removes && KANJI.test(word));
+    if (word.includes('\n')) return notify('1行の中で選択してください。');
+    if (/[【】［］〔〕｜|]/.test(word) || (asks && /[／/]/.test(word))) return notify('かっこや「／」を含む文字には付けられません。');
+    if (!removes && !editsRuby && mixesKana(word)) return notify('漢字とひらがなが混ざっています。どちらか一方だけを選択してください。');
+    if (mode === 'ruby' && !editsRuby && annotations.some((a) => meets(a, range))) {
+      return notify('傍線や別のふりがなとは重ねられません。');
+    }
+    const runs = value.match(/[ァ-ヺー]+/g);
+    if (removes && style === 'kaki' && runs?.length === 1 && runs[0] === word) {
+      return notify('カタカナが1か所だけのときは、自動で傍線が付きます。');
+    }
+    const replaces = passage && !removes && annotations.some((a) => a.part.kind === 'mark' && !!a.part.answer && meets(a, range));
+    if (!asks && !replaces) return apply(mode, range);
+    const known = current?.part.text !== word ? ''
+      : current.part.kind === 'ruby' ? current.part.ruby : current.part.style === 'yomi' ? alternatives(current.part.answer)[0] ?? '' : '';
+    setFocused(false);
+    setAsked({ source, mode, range, word, asks, replaces, known });
+  };
+  const describe = (mode: Mode) => {
+    const keys = mode === 'ruby' ? RUBY_KEYS : style ? 'Ctrl+U' : PASSAGE_KEYS[mode];
+    if (touched === mode) return withKeys(mode === 'ruby' ? 'ふりがなを編集・削除' : '傍線を外す', keys);
+    return withKeys(mode === 'ruby' ? '選択した文字にふりがなを付ける' : mode === 'yomi' ? '選択した文字に傍線を付ける'
+      : '選択した文字に傍線を付ける。漢字は読みを入力、ひらがなはカタカナに変換', keys);
+  };
   const shortcutMode = (e: KeyboardEvent): Mode | undefined => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -182,12 +239,16 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     if (style) return key === 'u' ? style : undefined;
     return passage ? { u: 'kaki', i: 'yomi' }[key] as MarkStyle | undefined : undefined;
   };
-  const button = (mode: Mode, name: string, icon: ComponentChildren) => (
-    <button type="button" class="text-tool" disabled={!value} aria-label={name} title={describe(mode)}
-      onMouseDown={(e) => e.preventDefault()} onClick={() => format(mode)}>
-      {icon}<span class="label">{name}</span>
-    </button>
-  );
+  const button = (mode: Mode, name: string, icon: ComponentChildren) => {
+    const live = touched && (mode !== 'ruby' || touched === 'ruby' || touched === 'text');
+    return (
+      <button type="button" class={`text-tool tool-${style && mode !== 'ruby' ? 'kaki' : mode}${live ? ' live' : ''}`} disabled={!value}
+        aria-label={name} aria-pressed={touched === mode} title={describe(mode)}
+        onMouseDown={(e) => e.preventDefault()} onClick={() => format(mode)}>
+        {icon}<span class="label">{name}</span>
+      </button>
+    );
+  };
   let markNumber = 0;
   return (
     <>
@@ -202,6 +263,9 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
               class={`mark${style ? '' : ` ${part.style}`}${marks?.active === number ? ' active' : ''}`}>{contents}</span>;
           })}<wbr />
         </div>
+        {asking && <div class="asked" aria-hidden="true">
+          {value.slice(0, asking.range.start)}<span>{value.slice(asking.range.start, asking.range.end)}</span>{value.slice(asking.range.end)}
+        </div>}
         <textarea ref={area} name={name ?? (style ? 'text' : 'body')} aria-label={label} spellcheck={false} autoComplete="off" rows={1}
           value={composition ?? value} placeholder={placeholder}
           onCompositionStart={(e) => {
@@ -217,7 +281,16 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
             if (composing.current) setComposition(e.currentTarget.value);
             else edit(e.currentTarget);
           }}
-          {...marks && { onFocus: enterMark, onBlur: () => marks.enter(null), onKeyUp: enterMark, onClick: enterMark, onMouseMove: pointAtMark, onMouseLeave: () => marks.point(null) }}
+          onFocus={() => {
+            setAsked(null);
+            setFocused(true);
+            enterMark();
+          }}
+          onBlur={({ relatedTarget }) => {
+            if (!(relatedTarget instanceof Node && tools.current?.contains(relatedTarget))) setFocused(false);
+            marks?.enter(null);
+          }}
+          {...marks && { onKeyUp: enterMark, onClick: enterMark, onMouseMove: pointAtMark, onMouseLeave: () => marks.point(null) }}
           onKeyDown={(e) => {
             if (e.isComposing || e.keyCode === 229 || composing.current) return;
             if (!passage && e.key === 'Enter') {
@@ -231,29 +304,31 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
             }
           }} />
       </div>
-      <RubyList words={annotations.filter(({ part }) => part.kind === 'ruby')} edit={(range) => setPicker({ mode: 'ruby', range })} />
+      <RubyList words={annotations.filter(({ part }) => part.kind === 'ruby')} edit={(range) => format('ruby', range)} />
       <div class="prompt-footer">
-        {children}
-        <div class="format-tools">
-          {tool && <button type="button" class="text-tool" disabled={tool.disabled} title={tool.title}
-            onMouseDown={(e) => e.preventDefault()} onClick={() => runTool(tool)}>{tool.icon}<span class="label">{tool.label}</span></button>}
-          {style ? button(style, '傍線', <Underline />) : passage && <>
-            {button('kaki', '書き取り', <Underline />)}
-            {button('yomi', '読み', <Waves />)}
-          </>}
-          {button('ruby', 'ふりがな', <Languages />)}
-        </div>
+        {asking ? <ReadingBar key={`${asking.mode} ${asking.range.start}`} {...asking}
+          apply={(reading) => apply(asking.mode, asking.range, reading)}
+          cancel={() => {
+            restore.current = asking.range;
+            setAsked(null);
+          }}
+          leave={() => setAsked(null)} /> : <>
+          {children}
+          <div class="format-tools" ref={tools} onFocusOut={({ relatedTarget }) => {
+            if (relatedTarget !== area.current && !(relatedTarget instanceof Node && tools.current?.contains(relatedTarget))) setFocused(false);
+          }}>
+            {tool && <button type="button" class="text-tool" disabled={tool.disabled} title={tool.title}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => runTool(tool)}>{tool.icon}<span class="label">{tool.label}</span></button>}
+            {style ? button(style, '傍線', <Underline />) : passage && <>
+              {button('kaki', '書き取り', <Underline />)}
+              {button('yomi', '読み', <Waves />)}
+            </>}
+            {button('ruby', 'ふりがな', <Languages />)}
+          </div>
+        </>}
       </div>
-      {picker && <WordDialog source={source} single={!!style} {...picker} close={() => setPicker(null)}
-        apply={(range, reading) => apply(picker.mode, range, reading)} />}
     </>
   );
-}
-
-function occurrences(text: string, word: string): number[] {
-  const found: number[] = [];
-  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) found.push(at);
-  return found;
 }
 
 export function Excerpt({ text, start, end, around }: Range & { text: string; around: number }) {
@@ -263,89 +338,41 @@ export function Excerpt({ text, start, end, around }: Range & { text: string; ar
   return <span>{from > 0 && '…'}{flat(text.slice(from, start))}<mark>{flat(text.slice(start, end))}</mark>{flat(text.slice(end, to))}{to < text.length && '…'}</span>;
 }
 
-function WordDialog({ source, mode, range, single, close, apply }: {
-  source: string; mode: Mode; range: Range; single: boolean;
-  close: () => void; apply: (range: Range, reading: string) => void;
+function ReadingBar({ mode, word, asks, replaces, known, apply, cancel, leave }: Asked & {
+  apply: (reading: string) => void; cancel: () => void; leave: () => void;
 }) {
-  const { text, annotations } = inlineText(source);
-  const ruby = mode === 'ruby';
-  const [target, setTarget] = useState(text.slice(range.start, range.end));
-  const [start, setStart] = useState(range.start);
-  const covered = (a: Range) => a.start <= start && a.end >= start + target.length;
-  const existing = annotations.find(covered)?.part;
-  const knownReading = (word: string, at: number) => {
-    const part = annotations.find((a) => a.start <= at && a.end >= at + word.length)?.part;
-    if (part?.kind === 'ruby') return ruby || part.text === word ? part.ruby : '';
-    return mode === 'kaki' && part?.style === 'yomi' && part.text === word ? alternatives(part.answer)[0] ?? '' : '';
-  };
-  const [reading, setReading] = useState(() => knownReading(target, start));
-  const overlaps = annotations.some((a) => a.start < start + target.length && start < a.end && !(a.part.kind === 'ruby' && covered(a)));
-  const automatic = single && mode === 'kaki' && (text.match(/[ァ-ヺー]+/g) ?? []).length === 1 && /^[ァ-ヺー]+$/.test(target);
-  const remove = !ruby && !automatic && existing?.kind === 'mark' && existing.style === mode;
-  const writing = mode === 'kaki' && !remove && KANJI.test(target);
-  const kana = toKatakana(writing ? reading : target);
-  const converts = mode === 'kaki' && !remove && !writing && !!kana && kana !== target.trim();
-  const valid = start >= 0 && !!target.trim() && !/[\n【】［］〔〕｜|]/.test(target) && !((ruby || writing) && /[／/]/.test(target)) &&
-    (!ruby || (!overlaps && !/[【】［］〔〕\n]/.test(reading)));
-  const ready = valid && (ruby ? !!reading.trim() : !writing || !!kana);
-  const replacing = !ruby && !single && !remove && annotations.some((a) => a.start < start + target.length && start < a.end &&
-    a.part.kind === 'mark' && a.part.answer);
-  const suggestions = [...text.matchAll(mode === 'kaki' ? WORD : /(?:\p{Script=Han}\p{M}*)+/gu)];
-  const places = target ? occurrences(text, target) : [];
-  const place = places.indexOf(start);
-  const nearest = (word: string) => word ? occurrences(text, word).reduce((best, at) =>
-    best < 0 || Math.abs(at - range.start) < Math.abs(best - range.start) ? at : best, -1) : -1;
-  const words = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [reading, setReading] = useState(known);
+  const ready = !asks || (mode === 'ruby' ? !!reading.trim() && !/[【】［］〔〕\n]/.test(reading) : !!toKatakana(reading));
   useLayoutEffect(() => {
-    const list = words.current;
-    const near = list?.querySelector<HTMLElement>('[aria-pressed=true]')
-      ?? list?.children[Math.max(0, suggestions.findIndex((m) => m.index >= range.start))] as HTMLElement | undefined;
-    if (list && near) list.scrollTop = near.offsetTop - (list.clientHeight - near.offsetHeight) / 2;
-  }, [start]);
-  const choose = (word: string, at: number) => {
-    setTarget(word);
-    setStart(at);
-    setReading(knownReading(word, at));
-  };
-  const selection = { start, end: start + target.length };
+    const first = form.current!.querySelector<HTMLInputElement | HTMLButtonElement>('input, .primary');
+    first?.focus({ preventScroll: true });
+    if (first instanceof HTMLInputElement) first.select();
+  }, []);
   return (
-    <Dialog title={single && !ruby ? '傍線' : captions[mode]} onClose={close}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ready) apply(selection, ruby || writing ? reading : ''); }}>
-        <div class="dialog-body stack">
-          <label>対象の文字
-            <input class="field" value={target} data-autofocus={!target || !(ruby || writing) ? '' : undefined}
-              onInput={(e) => choose(e.currentTarget.value, nearest(e.currentTarget.value))} />
-          </label>
-          {place >= 0 && <div class="word-place">
-            <Excerpt text={text} start={start} end={start + target.length} around={10} />
-            {places.length > 1 && <>
-              <small>{place + 1} / {places.length}か所目</small>
-              <IconButton label="前の箇所" disabled={!place} onClick={() => choose(target, places[place - 1])}><ChevronLeft /></IconButton>
-              <IconButton label="次の箇所" disabled={place === places.length - 1} onClick={() => choose(target, places[place + 1])}><ChevronRight /></IconButton>
-            </>}
-          </div>}
-          {suggestions.length > 0 && (
-            <div class="word-choices" ref={words}>{suggestions.map((m) =>
-              <button type="button" aria-pressed={start === m.index && target === m[0]} onClick={() => choose(m[0], m.index)}>{m[0]}</button>)}</div>
-          )}
-          {ruby && <label>ふりがな<input class="field" value={reading} data-autofocus=""
-            onInput={(e) => setReading(e.currentTarget.value)} /></label>}
-          {writing && <>
-            <label>読み<input class="field" name="reading" value={reading} placeholder="ひらがな・カタカナ" data-autofocus=""
-              spellcheck={false} autoComplete="off" onInput={(e) => setReading(e.currentTarget.value)} /></label>
-            {valid && <p class="word-result">{single ? '問題文' : '本文'}は{kana ? <b>{kana}</b> : 'カタカナの読み'}、答えは<b>{target.trim()}</b>になります。</p>}
-          </>}
-          {converts && valid && <p class="word-result">{single ? '問題文' : '本文'}は<b>{kana}</b>になります。</p>}
-          {replacing && <p class="error">選択範囲にある傍線と答えが置き換わります。</p>}
-          {target && !valid && <p class="error">{ruby && overlaps ? '傍線とふりがなは重ねられません。' : '本文中の文字を指定してください。'}</p>}
-        </div>
-        <footer class="dialog-footer">
-          {ruby && existing?.kind === 'ruby' &&
-            <button type="button" class="button danger" onClick={() => apply(selection, '')}><span class="label">削除</span></button>}
-          <button type="button" class="button" onClick={close}><span class="label">キャンセル</span></button>
-          <button class="button primary" disabled={!ready}><span class="label">{remove ? '傍線を外す' : '適用'}</span></button>
-        </footer>
-      </form>
-    </Dialog>
+    <form ref={form} class="reading-bar" aria-label={`${captions[mode]}「${word.trim()}」`}
+      onSubmit={(e) => { e.preventDefault(); if (ready) apply(asks ? reading : ''); }}
+      onPaste={(e) => e.stopPropagation()}
+      onFocusOut={({ relatedTarget }) => {
+        if (relatedTarget instanceof Node && !form.current?.contains(relatedTarget)) leave();
+      }}
+      onKeyDown={(e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape') cancel();
+        if (e.key === 'Escape' || e.key === 'Enter' || e.key.toLowerCase() === 'z') e.stopPropagation();
+      }}>
+      {replaces && <p class="error">今の傍線と答えは置き換わります。</p>}
+      <div>
+        <b>{word.trim()}</b>
+        {asks && <>
+          <ArrowRight />
+          <input class="field" aria-label={mode === 'ruby' ? 'ふりがな' : '読み'} placeholder={mode === 'ruby' ? 'ふりがな' : '読み（かな）'}
+            value={reading} spellcheck={false} autoComplete="off" onInput={(e) => setReading(e.currentTarget.value)} />
+        </>}
+        <button class="button primary" disabled={!ready}><span class="label">適用</span></button>
+        {mode === 'ruby' && known && <IconButton label="ふりがなを削除" onClick={() => apply('')}><Trash2 /></IconButton>}
+        <IconButton label="キャンセル" onClick={cancel}><X /></IconButton>
+      </div>
+    </form>
   );
 }

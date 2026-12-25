@@ -396,14 +396,13 @@ async function desktop(p: Page) {
   await prompt.selectText();
   await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 2));
   await row.getByRole('button', { name: 'ふりがな' }).click();
-  await p.getByRole('dialog').getByRole('textbox', { name: 'ふりがな' }).fill('あきぞら');
-  assert(await button('適用').isDisabled());
-  await button('キャンセル').click();
+  await p.getByText('傍線や別のふりがなとは重ねられません。').waitFor();
+  assert.equal(await row.locator('.reading-bar').count(), 0);
   assert.equal(await row.locator('.mark').innerText(), '秋空');
   await prompt.selectText();
   await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 4));
   await row.getByRole('button', { name: 'ふりがな' }).click();
-  await p.getByRole('dialog').getByRole('textbox', { name: 'ふりがな' }).fill('たか');
+  await row.getByRole('textbox', { name: 'ふりがな' }).fill('たか');
   await button('適用').click();
   assert.equal(await row.locator('.ruby').innerText(), '高');
   await p.reload();
@@ -484,7 +483,7 @@ async function authoring(p: Page) {
   });
   const applyRuby = async (where: Locator, reading: string) => {
     await where.getByRole('button', { name: 'ふりがな', exact: true }).click();
-    await p.getByRole('dialog').getByRole('textbox', { name: 'ふりがな' }).fill(reading);
+    await where.getByRole('textbox', { name: 'ふりがな' }).fill(reading);
     await button('適用').click();
   };
   await p.route('**/fonts/mincho/index.json', (route) => route.abort(), { times: 1 });
@@ -1235,7 +1234,7 @@ async function passageEditing(p: Page) {
   await screenshot(p, 'passage-marks');
 
   await p.locator('.passage-body .ruby-list button').filter({ hasText: 'やど' }).click();
-  await p.getByRole('dialog').getByRole('textbox', { name: 'ふりがな' }).fill('しゅく');
+  await p.locator('.passage-body').getByRole('textbox', { name: 'ふりがな' }).fill('しゅく');
   await button('適用').click();
   await button('文章AとBを入れ替え').click();
   assert.equal(await p.locator('.article-tabs [aria-pressed=true]').innerText(), '文章B');
@@ -1244,20 +1243,62 @@ async function passageEditing(p: Page) {
     { body: '庭の【スミ｜隅】に［梅｜うめ］が咲く。風が【カオ｜薫】る。\n〔宿／しゅく〕に着く。', source: '某「庭の記」' }]);
 
   await body.fill('幕府は和宮の降嫁を奏請した。\n庭に〔薔薇／ばら〕が咲く。');
-  const reading = p.getByRole('dialog', { name: '書き取り' }).getByRole('textbox', { name: '読み' });
-  await select('降嫁');
+  const reading = p.locator('.reading-bar').getByRole('textbox', { name: '読み' });
+  const states = () => p.locator('.passage-body .format-tools button').evaluateAll((all) => all.map((el) =>
+    el.getAttribute('aria-pressed') === 'true' ? 'pressed' : el.classList.contains('live') ? 'live' : 'idle').join(' '));
+  const shows = (wanted: string) => p.waitForFunction((wanted) =>
+    [...document.querySelectorAll('.passage-body .format-tools button')].map((el) =>
+      el.getAttribute('aria-pressed') === 'true' ? 'pressed' : el.classList.contains('live') ? 'live' : 'idle').join(' ') === wanted, wanted)
+    .catch(async () => assert.fail(`Buttons are ${await states()}, not ${wanted}`));
+  const caret = (at: number) => body.evaluate((el: HTMLTextAreaElement, at) => {
+    el.focus();
+    el.setSelectionRange(at, at);
+  }, at);
+  await caret(0);
+  await shows('idle idle idle');
+  await p.locator('.passage-body .tool-ruby').click();
+  await p.locator('.reading-bar b').filter({ hasText: '幕府' }).waitFor();
+  await p.keyboard.press('Escape');
+  await caret('幕府は和宮の降嫁を奏請し'.length);
   await button('書き取り').click();
+  await p.getByText('先に文字を選択してください。').waitFor();
+  for (const [word, name] of [['降嫁を', '.tool-kaki'], ['の降嫁', '.tool-yomi'], ['奏請した', '.tool-ruby']]) {
+    await select(word);
+    await shows('idle idle idle');
+    await p.locator('.passage-body ' + name).click();
+    await p.getByText('漢字とひらがなが混ざっています。どちらか一方だけを選択してください。').waitFor();
+    assert.equal(await p.locator('.reading-bar').count(), 0);
+    assert.equal(await p.locator('.mirror .mark').count(), 0);
+    await selected(p, 'body', word);
+  }
+  await select('降嫁');
+  await shows('live live live');
+  await screenshot(p, 'passage-selected');
+  await button('書き取り').click();
+  assert.equal(await p.locator('dialog').count(), 0);
+  assert.equal(await p.locator('.asked span').innerText(), '降嫁');
+  await p.keyboard.insertText('こ');
+  await p.keyboard.press('Escape');
+  await selected(p, 'body', '降嫁');
+  await button('書き取り').click();
+  assert.equal(await reading.inputValue(), '');
   assert(await reading.evaluate((el) => el === document.activeElement));
   assert(await button('適用').isDisabled());
   await reading.fill('kouka');
   assert(await button('適用').isDisabled());
   await reading.fill('こうか');
-  assert.equal(await p.locator('.word-result').innerText(), '本文はコウカ、答えは降嫁になります。');
   await screenshot(p, 'passage-writing');
   await p.keyboard.press('Enter');
   await selected(p, 'body', '', '幕府は和宮のコウカ'.length);
   assert.equal(await body.inputValue(), '幕府は和宮のコウカを奏請した。\n庭に薔薇が咲く。');
   assert.equal(await p.locator('[name="answer.0"]').inputValue(), '降嫁');
+  await caret('幕府は和宮のコ'.length);
+  await shows('pressed live idle');
+  await caret('幕府は和宮のコウカを奏請した。\n庭に薔'.length);
+  await shows('live live pressed');
+  await screenshot(p, 'passage-pressed');
+  await p.locator('[name="answer.0"]').focus();
+  await shows('idle idle idle');
   await select('奏請');
   await p.keyboard.press('Control+i');
   await p.locator('[name="answer.1"]:focus').waitFor();
@@ -1265,8 +1306,16 @@ async function passageEditing(p: Page) {
   await select('奏請');
   await p.keyboard.press('Control+u');
   assert.equal(await reading.inputValue(), 'そうせい');
-  await p.getByRole('dialog').getByText('選択範囲にある傍線と答えが置き換わります。').waitFor();
+  await p.locator('.reading-bar').getByText('今の傍線と答えは置き換わります。').waitFor();
+  await screenshot(p, 'passage-replacing');
   await button('キャンセル').click();
+  await selected(p, 'body', '奏請');
+  await select('のコウカを');
+  await p.keyboard.press('Control+i');
+  await p.locator('.reading-bar .primary:focus').waitFor();
+  assert.equal(await p.locator('.reading-bar input').count(), 0);
+  await p.locator('[name="answer.1"]').click();
+  await p.locator('.reading-bar').waitFor({ state: 'detached' });
   await select('薔薇');
   await p.keyboard.press('Control+u');
   assert.equal(await reading.inputValue(), 'ばら');
@@ -1290,18 +1339,24 @@ async function passageEditing(p: Page) {
   const row = p.locator('[data-field="kaki.0"]');
   const prompt = row.locator('textarea');
   await prompt.fill('窓をたたく雨。');
-  await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 4));
+  await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 4));
   await p.keyboard.press('Control+u');
-  const picker = p.getByRole('dialog', { name: '傍線' });
-  await picker.getByRole('textbox', { name: '対象の文字' }).fill('たた');
-  assert.equal(await picker.locator('.word-result').innerText(), '問題文はタタになります。');
-  await button('適用').click();
   await selected(p, 'text', '', '窓をタタ'.length);
   assert.equal(await row.locator('.mark').innerText(), 'タタ');
+  await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 3));
+  await row.locator('.tool-kaki[aria-pressed=true]').click();
+  await p.getByText('カタカナが1か所だけのときは、自動で傍線が付きます。').waitFor();
   await prompt.fill('ガラス越しに降嫁の列を見た。');
   await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
+  const height = await row.evaluate((el) => el.getBoundingClientRect().height);
   await p.keyboard.press('Control+u');
-  await p.getByRole('dialog', { name: '傍線' }).getByRole('textbox', { name: '読み' }).fill('コウカ');
+  assert.equal(await row.evaluate((el) => el.getBoundingClientRect().height), height, 'The reading bar moves the questions below');
+  await row.getByRole('textbox', { name: '読み' }).fill('コウカ');
+  for (const width of [320, 402, 851, 1366]) {
+    await p.setViewportSize({ width, height: 740 });
+    assert(await row.locator('.reading-bar').evaluate((el) => el.scrollWidth <= el.clientWidth && el.querySelector('input')!.clientWidth >= 58),
+      `Reading bar overflows at ${width}px`);
+  }
   await button('適用').click();
   await selected(p, 'text', '', 'ガラス越しにコウカ'.length);
   assert.equal(await row.locator('.mark').innerText(), 'コウカ');
@@ -1311,6 +1366,17 @@ async function passageEditing(p: Page) {
   await p.locator('.article-tabs button').nth(1).click();
 
   await body.fill('春のスミと梅の花がカオる夕べ。'.repeat(40));
+  const scroll = p.locator('.form-scroll');
+  await scroll.evaluate((el) => el.scrollTop = 0);
+  await body.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 6));
+  const ruby = (await p.locator('.passage-body .tool-ruby').boundingBox())!;
+  await p.mouse.click(ruby.x + ruby.width / 2, ruby.y + ruby.height / 2);
+  await p.locator('.reading-bar input:focus').waitFor();
+  await p.keyboard.type('うめ');
+  assert.equal(await scroll.evaluate((el) => el.scrollTop), 0, 'Opening the reading bar scrolls the passage');
+  await p.keyboard.press('Escape');
+  await selected(p, 'body', '梅');
+  assert.equal(await scroll.evaluate((el) => el.scrollTop), 0, 'Closing the reading bar scrolls the passage');
   for (const word of ['スミ', '梅']) {
     await select(word);
     await p.keyboard.press(word === '梅' ? 'Control+i' : 'Control+u');
@@ -1320,7 +1386,7 @@ async function passageEditing(p: Page) {
     await assertMarksDoNotMoveText(p);
   }
   await p.close();
-  console.log('Passages: shortcuts, answer and back, kanji and hiragana to 書き取り, linked numbers, ruby chips, moving and exact overlay passed.');
+  console.log('Passages: shortcuts, buttons that follow the selection, answer and back, kanji and hiragana to 書き取り, linked numbers, ruby chips, moving and exact overlay passed.');
 }
 
 async function finding(p: Page) {

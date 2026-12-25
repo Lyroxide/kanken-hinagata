@@ -11,15 +11,18 @@ export interface Annotation extends Range {
   part: Exclude<Segment, { kind: 'text' }>;
 }
 
+export function annotate(parts: Segment[]): Annotation[] {
+  let end = 0;
+  return parts.flatMap((part) => {
+    const start = end;
+    end += part.text.length;
+    return part.kind === 'text' ? [] : [{ part, start, end }];
+  });
+}
+
 export function inlineText(source: string) {
-  let text = '';
-  const annotations: Annotation[] = [];
-  for (const part of parseMarkup(source)) {
-    const start = text.length;
-    text += part.text;
-    if (part.kind !== 'text') annotations.push({ part, start, end: text.length });
-  }
-  return { text, annotations };
+  const parts = parseMarkup(source);
+  return { text: parts.map((part) => part.text).join(''), annotations: annotate(parts) };
 }
 
 export function sourceRange(source: string, range: Range): Range {
