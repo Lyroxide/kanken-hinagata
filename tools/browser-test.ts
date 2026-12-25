@@ -74,6 +74,110 @@ async function checkGuide(p: Page) {
   await guide.waitFor({ state: 'detached' });
 }
 
+async function hoverAnswer(entry: Locator) {
+  const p = entry.page();
+  if (!await p.evaluate(() => matchMedia('(hover: hover)').matches)) return;
+  await entry.locator('input').hover();
+  const add = entry.getByRole('button', { name: '別解を追加' });
+  await add.hover();
+  assert.equal(await add.getAttribute('data-tip'), '別解を追加');
+  await p.waitForFunction(() => {
+    const tip = getComputedStyle(document.querySelector('.add-answer:hover')!, '::after');
+    return tip.visibility === 'visible' && tip.opacity === '1';
+  });
+  assert(await p.locator('.form-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth), 'Answer tooltip overflows the editor');
+}
+
+async function checkContrast(p: Page, dark: boolean) {
+  await hoverAnswer(p.locator('.answer-entry').first());
+  const samples = await p.evaluate(() => {
+    const luminance = (color: string) => {
+      const [r, g, b] = color.match(/\d+/g)!.map((value) => Number(value) / 255)
+        .map((c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const style = (selector: string, pseudo?: string) => getComputedStyle(document.querySelector(selector)!, pseudo);
+    return [['.mirror', '.editor'], ['.points', '.editor'], ['.field'], ['.section-link[aria-current]'],
+      ['.export-button'], ['.print-type', '.preview'], ['.add-answer', '.add-answer', '::after']].map(([text, surface = text, pseudo]) => {
+      const ink = luminance(style(text, pseudo).color);
+      const paper = luminance(style(surface, pseudo).backgroundColor);
+      const ratio = (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
+      return { text: text + (pseudo ?? ''), ink, paper, ratio };
+    });
+  });
+  await p.mouse.move(0, 0);
+  for (const { text, ink, paper, ratio } of samples) {
+    assert(ratio >= 4.5, `${text} contrast: ${ratio.toFixed(2)}:1`);
+    if (text === '.mirror') assert.equal(ink > paper, dark, 'Editor theme');
+  }
+}
+
+async function appearance(p: Page) {
+  track(p);
+  const pdfCreationTime = new Date('2026-01-01T00:00:00Z');
+  await p.clock.setFixedTime(pdfCreationTime);
+  await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await p.goto(url);
+  await ready(p);
+  const toggle = p.getByRole('button', { name: 'ダークモード' });
+  const proof = async (dark: boolean) => {
+    const png = await p.locator('.paper').screenshot();
+    const { light, shade } = await p.evaluate(async (data) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + data;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+      let light = 0;
+      let shade = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] > 180) light++;
+        if (pixels[i] < 80) shade++;
+      }
+      return { light, shade };
+    }, png.toString('base64'));
+    assert(light > 1000 && shade > 1000 && (shade > light) === dark, `Wrong preview ink or paper: ${light} light, ${shade} dark`);
+  };
+  const exportPdfs = async () => {
+    await p.locator('.export-button').click();
+    const { data } = await download(p, p.locator('.export .primary'));
+    await p.keyboard.press('Escape');
+    return unzipSync(data);
+  };
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await p.emulateMedia({ colorScheme: 'dark' });
+  await p.getByRole('button', { name: 'ダークモード', pressed: true }).waitFor();
+  await checkContrast(p, true);
+  await proof(true);
+  await screenshot(p, 'dark');
+  const darkFiles = await exportPdfs();
+  await p.emulateMedia({ media: 'print' });
+  await proof(false);
+  await p.emulateMedia({ media: 'screen' });
+  await toggle.click();
+  await p.reload();
+  await ready(p);
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await checkContrast(p, false);
+  await proof(false);
+  const lightFiles = await exportPdfs();
+  assert.equal(Object.keys(darkFiles).length, 2);
+  for (const [name, data] of Object.entries(darkFiles)) {
+    assert(Buffer.from(data).equals(lightFiles[name]), `Theme changed the exported PDF: ${name}`);
+  }
+  await toggle.click();
+  await p.locator('.section-link').nth(5).click();
+  await p.setViewportSize({ width: 1152, height: 720 });
+  await hoverAnswer(p.locator('[data-field="onkun.0"] .answer-entry').last());
+  await screenshot(p, 'dark-answer-tip');
+  await p.close();
+  console.log('System theme, stored override, text and tooltip contrast, screen and print ink, and byte-identical PDF exports passed.');
+}
+
 async function publishedSample(p: Page) {
   track(p);
   const saved = async () => {
@@ -1323,6 +1427,8 @@ async function mobile(p: Page) {
   await p.locator('.section-link').nth(8).click();
   await p.locator('.passage-answer input').first().fill('雄渾／雄健');
   await ready(p);
+  await button('ダークモード').click();
+  assert.equal(await button('ダークモード').getAttribute('aria-pressed'), 'true');
   await button('プレビュー').click();
   await p.waitForFunction(() => document.querySelector('.paper')!.clientWidth > 300);
   assert.equal(await p.locator('.paper img').getAttribute('alt'), '問題 2');
@@ -1375,8 +1481,9 @@ try {
       [arrangeChoices, { viewport: { width: 1280, height: 800 } }],
       [jun1, desk],
       [editorialChecks, desk],
+      [appearance, desk],
       [publishedSample],
-      [mobile, { viewport: { width: 390, height: 844 }, isMobile: engine !== 'firefox', hasTouch: true }],
+      [mobile, { viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: engine !== 'firefox', hasTouch: true }],
       [drafts, { viewport: { width: 1280, height: 800 } }],
       [recovery, { viewport: { width: 1280, height: 800 } }],
       [proofreading, desk],

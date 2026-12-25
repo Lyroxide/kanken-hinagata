@@ -27,6 +27,7 @@ import type { ReviewPlace, Visit } from './review.tsx';
 import { SearchDialog } from './search.tsx';
 import { firstPosition, isShown, locate, numerals, pageFor, PaperLevel, placeLabel, sections, sectionsOf } from './sections.ts';
 import type { Focus, Position } from './sections.ts';
+import { ThemeToggle } from './theme.tsx';
 import { VariantDialog } from './variants.tsx';
 import { useWorkspace } from './workspace.ts';
 
@@ -186,6 +187,7 @@ export function App() {
         <div class="app-actions">
           <IconButton label="検索" keys="Ctrl+K" class="search-button" aria-haspopup="dialog" onClick={search}><Search /></IconButton>
           <IconButton label="使い方" aria-haspopup="dialog" onClick={() => setModal('guide')}><CircleQuestionMark /></IconButton>
+          <ThemeToggle />
           <div class="history">
             <IconButton label="元に戻す" keys="Ctrl+Z" onClick={goBack} disabled={!workspace.canUndo}><Undo2 /></IconButton>
             <IconButton label="やり直す" keys="Ctrl+Shift+Z" onClick={goForward} disabled={!workspace.canRedo}><Redo2 /></IconButton>
@@ -197,7 +199,7 @@ export function App() {
             setPage(pageFor(pos.section, loadedPaper));
             setReview(reviewStart);
           }} report={(title, messages) => setModal({ title, messages })} />
-          <button class="button primary export-button" title={withKeys('PDF出力', 'Ctrl+P')} onClick={() => setModal('export')}><Download /><span class="label">PDF出力</span></button>
+          <button class="button primary export-button" aria-label="PDF出力" title={withKeys('PDF出力', 'Ctrl+P')} onClick={() => setModal('export')}><Download /><span class="label">PDF出力</span></button>
         </div>
       </header>
       <main>
