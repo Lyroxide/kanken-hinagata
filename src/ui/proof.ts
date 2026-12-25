@@ -28,21 +28,28 @@ export function passageType(proof: Proof | null, size: PaperSize) {
   return points ? { points: points.toFixed(1), small: points < READABLE_POINTS } : undefined;
 }
 
+type ScreenFont = 'Moshi Print' | 'Moshi Fallback';
+
+/**
+ * Moshi Fallback only carries rare ideographs Noto CJK lacks so systems whose CJK font is an
+ * unnamed generic fallback (e.g. Android Chromium) do not mix webfont kanji with system kana.
+ * Moshi Print carries comparison kanji for the glyph-review dialogs.
+ */
 function useEditorFont(proof: Proof | null) {
-  const active = useRef<{ face: FontFace; chars: string } | null>(null);
+  const active = useRef<Partial<Record<ScreenFont, { face: FontFace; chars: string }>>>({});
   useEffect(() => {
     if (!proof || typeof FontFace === 'undefined') return;
-    const glyphs = new Map<number, GlyphData>();
-    const add = (char: string) => {
+    const fallback = new Map<number, GlyphData>();
+    const addFallback = (char: string) => {
       const code = char.codePointAt(0)!;
-      if (glyphs.has(code) || !/^\p{Script=Han}/u.test(char)) return;
+      if (fallback.has(code) || !/^\p{Script=Han}/u.test(char)) return;
       const base = String.fromCodePoint(code);
-      const face = proof.fonts.resolve('mincho', base);
-      const glyph = face && proof.fonts.glyph(face, base, false);
-      if (glyph) glyphs.set(code, glyph);
+      if (proof.fonts.resolve('mincho', base) !== 'fallback') return;
+      const glyph = proof.fonts.glyph('fallback', base, false);
+      if (glyph) fallback.set(code, glyph);
     };
     for (const page of proof.pages) for (const item of page.items) {
-      if (item.kind === 'text') item.chars.forEach(add);
+      if (item.kind === 'text') item.chars.forEach(addFallback);
     }
     const comparisons = new Set<string>();
     for (const { kanji } of proof.problems) {
@@ -51,26 +58,41 @@ function useEditorFont(proof: Proof | null) {
       if (kanji.standard) comparisons.add(kanji.standard);
     }
     let cancelled = false;
-    const load = async () => {
-      await Promise.allSettled([...comparisons].map(async (ch) => {
-        const code = ch.codePointAt(0)!;
-        if (glyphs.has(code)) return;
-        const glyph = await proof.fonts.loadGlyph('mincho', ch);
-        if (glyph) glyphs.set(code, glyph);
-      }));
-      const chars = [...glyphs.keys()].sort().join(',');
-      if (cancelled || !chars || active.current?.chars === chars) return;
-      const face = new FontFace('Moshi Print', new Uint8Array(buildScreenFont(glyphs)));
+    const sync = async (family: ScreenFont, glyphs: Map<number, GlyphData>) => {
+      const chars = [...glyphs.keys()].sort((a, b) => a - b).join(',');
+      if (cancelled || active.current[family]?.chars === chars) return;
+      if (!chars) {
+        if (active.current[family]) {
+          document.fonts.delete(active.current[family].face);
+          delete active.current[family];
+        }
+        return;
+      }
+      const face = new FontFace(family, new Uint8Array(buildScreenFont(glyphs, family)));
       await face.load();
       if (cancelled) return;
       document.fonts.add(face);
-      if (active.current) document.fonts.delete(active.current.face);
-      active.current = { face, chars };
+      if (active.current[family]) document.fonts.delete(active.current[family].face);
+      active.current[family] = { face, chars };
+    };
+    const load = async () => {
+      const print = new Map<number, GlyphData>();
+      await Promise.allSettled([...comparisons].map(async (ch) => {
+        const code = ch.codePointAt(0)!;
+        if (print.has(code)) return;
+        const glyph = await proof.fonts.loadGlyph('mincho', ch);
+        if (!glyph) return;
+        print.set(code, glyph);
+        if (proof.fonts.resolve('mincho', ch) === 'fallback') fallback.set(code, glyph);
+      }));
+      await Promise.all([sync('Moshi Fallback', fallback), sync('Moshi Print', print)]);
     };
     void load().catch(() => {});
     return () => { cancelled = true; };
   }, [proof]);
-  useEffect(() => () => { if (active.current) document.fonts.delete(active.current.face); }, []);
+  useEffect(() => () => {
+    for (const entry of Object.values(active.current)) if (entry) document.fonts.delete(entry.face);
+  }, []);
 }
 
 const checked = new WeakMap<Paper, { fonts?: FontStore; problems: Problem[] }>();

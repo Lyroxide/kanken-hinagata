@@ -58,14 +58,19 @@ export function buildTrueType(glyphs: GlyphData[], extra: Record<string, Uint8Ar
   return { file: assemble({ ...tables, ...extra }), bounds };
 }
 
-export function buildScreenFont(chars: Map<number, GlyphData>): Uint8Array {
+export function buildScreenFont(chars: Map<number, GlyphData>, family = 'Moshi Print'): Uint8Array {
   const codes = [...chars.keys()].sort((a, b) => a - b);
   const glyphs = [{ advance: UNITS_PER_EM, outline: new Uint8Array() }, ...codes.map((code) => chars.get(code)!)];
   // Windows UCS-4, format 12, one group per character. A 16-bit cmap loses Extension B and beyond.
   const length = 16 + 12 * codes.length;
   const cmap = new Bytes(12 + length).u16(0, 1, 3, 10).u32(12).u16(12, 0).u32(length, 0, codes.length);
   codes.forEach((code, i) => cmap.u32(code, code, i + 1));
-  const names = new Map([[1, 'Moshi Print'], [2, 'Regular'], [4, 'Moshi Print Regular'], [6, 'MoshiPrint-Regular']]);
+  const names = new Map([
+    [1, family],
+    [2, 'Regular'],
+    [4, `${family} Regular`],
+    [6, `${family.replace(/\s+/g, '')}-Regular`],
+  ]);
   const offset = 6 + 12 * names.size;
   const name = new Bytes(offset + [...names.values()].join('').length * 2).u16(0, names.size, offset);
   let at = 0;

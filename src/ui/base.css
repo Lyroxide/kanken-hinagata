@@ -1,6 +1,6 @@
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans CJK JP", "Moshi Print", sans-serif;
-  --serif: "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", "Moshi Print", serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans CJK JP", "Moshi Fallback", sans-serif;
+  --serif: "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", "Moshi Fallback", serif;
   color-scheme: light;
   --ink: #222729;
   --secondary: #42494d;

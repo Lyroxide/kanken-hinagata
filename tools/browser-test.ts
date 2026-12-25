@@ -505,22 +505,35 @@ async function authoring(p: Page) {
   assert.equal(await prompt.inputValue(), '日本語');
   await prompt.fill('［春］と𣵺。');
   await ready(p);
-  await p.waitForFunction(() => [...document.fonts].some((font) => font.family === 'Moshi Print' && font.status === 'loaded'));
+  await p.waitForFunction(() => ['Moshi Fallback', 'Moshi Print'].every((name) =>
+    [...document.fonts].some((font) => font.family === name && font.status === 'loaded')));
   if (cdp) {
     const rare = row.locator('.flagged');
-    await rare.evaluate((el: HTMLElement) => el.style.fontFamily = '"Moshi Print"');
+    await rare.evaluate((el: HTMLElement) => el.style.fontFamily = '"Moshi Fallback", serif');
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
-    const usesPrintFont = async (selector: string) => {
+    const platformFonts = async (selector: string) => {
       const { root } = await cdp.send('DOM.getDocument');
       const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector });
       const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
-      return fonts.some((font) => font.isCustomFont && font.glyphCount === 1);
+      return fonts;
     };
+    const usesPrintFont = async (selector: string) =>
+      (await platformFonts(selector)).some((font) => font.isCustomFont && font.glyphCount === 1);
     assert(await usesPrintFont('.flagged'), 'Rare editor glyph missing');
+    // Simulate Android Chromium where named CJK fonts do not match and fallback hits Moshi Fallback before generic families.
+    const heading = p.locator('.editor-heading h1');
+    for (const generic of ['sans-serif', 'serif']) {
+      await heading.evaluate((el: HTMLElement, family: string) => el.style.fontFamily = family, `"Moshi Fallback", ${generic}`);
+      const fonts = await platformFonts('.editor-heading h1');
+      assert(fonts.every((font) => !font.isCustomFont), `UI kanji should not use custom fallback font (${generic})`);
+      assert.equal(fonts.length, 1, `UI kanji and hiragana should share one font (${generic}): ${JSON.stringify(fonts)}`);
+    }
+    await heading.evaluate((el: HTMLElement) => el.style.fontFamily = '');
     await screenshot(p, 'rare');
     await prompt.fill('［春］と鴎。');
     await ready(p);
+    await p.waitForFunction(() => [...document.fonts].every((font) => font.family !== 'Moshi Fallback'));
     await p.locator('.check-button').click();
     await button('漢字 1').click();
     assert.deepEqual(await p.locator('.compare-glyphs b').allInnerTexts(), ['鴎', '鷗']);
