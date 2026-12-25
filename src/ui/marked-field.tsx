@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, Languages, Underline, Waves } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { editInline, inlineText, markText, rubyText } from '../model/inline.ts';
+import { toKatakana, WORD } from '../model/edit.ts';
+import { editInline, inlineText, markText, rubyText, writingText } from '../model/inline.ts';
 import type { Annotation, Range } from '../model/inline.ts';
 import { kanjiIn, partIssues, standardForm } from '../model/kanji.ts';
 import type { CharacterIssue } from '../model/kanji.ts';
@@ -48,6 +49,7 @@ const captions = { ruby: 'ふりがな', kaki: '書き取り', yomi: '読み' };
 const RUBY_KEYS = 'Ctrl+Shift+F';
 const PASSAGE_KEYS = { kaki: 'Ctrl+U', yomi: 'Ctrl+I' };
 const SHOWN_RUBY = 12;
+const KANJI = /\p{Script=Han}/u;
 
 export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange' | 'tool' | 'wrong'> & { name: ProseName }) {
   return <div class="prose-field"><span>{props.label}</span><MarkedField {...props} /></div>;
@@ -113,9 +115,11 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     if (raw !== source) onChange(raw, true);
   };
   const apply = (mode: Mode, range: Range, reading = '') => {
-    const next = mode === 'ruby' ? rubyText(source, range, reading) : markText(source, range, mode, !!style);
-    if (next !== source || picker) restore.current = range.end;
-    if (marks && mode !== 'ruby') {
+    const writing = mode === 'kaki' && !!reading;
+    const next = mode === 'ruby' ? rubyText(source, range, reading)
+      : writing ? writingText(source, range, reading, !!style) : markText(source, range, mode, !!style);
+    if (next !== source || picker) restore.current = range.end + inlineText(next).text.length - value.length;
+    if (marks && mode !== 'ruby' && !writing) {
       const added = inlineText(next).annotations.filter(({ part }) => part.kind === 'mark')
         .findIndex(({ part, start, end }) => part.kind === 'mark' && part.style === mode && start <= range.start && range.end <= end);
       if (added >= 0) {
@@ -151,7 +155,7 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     const current = annotations.find((a) => a.start <= range.start && a.end >= range.end &&
       (range.end > range.start || (a.start < range.start && a.end > range.start)));
     if (range.start === range.end) {
-      const word = document.activeElement === el && [...value.matchAll(/(?:\p{Script=Han}\p{M}*)+|[ァ-ヺー]+/gu)]
+      const word = document.activeElement === el && [...value.matchAll(WORD)]
         .find((m) => m.index <= range.start && range.start <= m.index + m[0].length);
       if (current) Object.assign(range, { start: current.start, end: current.end });
       else if (word) Object.assign(range, { start: word.index, end: word.index + word[0].length });
@@ -159,12 +163,15 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     const replacesAnswers = passage && annotations.some((a) => a.part.kind === 'mark' && a.part.answer &&
       a.start < range.end && range.start < a.end &&
       (a.part.style !== mode || !(a.start <= range.start && a.end >= range.end)));
-    if (mode === 'ruby' || replacesAnswers || range.start === range.end || value.slice(range.start, range.end).includes('\n')) {
+    const selected = value.slice(range.start, range.end);
+    const asksReading = mode === 'kaki' && KANJI.test(selected) && !(current?.part.kind === 'mark' && current.part.style === mode);
+    if (mode === 'ruby' || asksReading || replacesAnswers || !selected || selected.includes('\n')) {
       setPicker({ mode, range });
     } else apply(mode, range);
   };
   const describe = (mode: Mode) => mode === 'ruby' ? withKeys('選択した文字にふりがなを付ける', RUBY_KEYS)
-    : withKeys(style === 'kaki' ? '傍線部を指定。カタカナが1か所なら自動' : '選択した文字の傍線を付け外し',
+    : withKeys(mode === 'yomi' ? '選択した文字の傍線を付け外し'
+      : style ? '傍線部を指定。漢字は読みを入力。カタカナが1か所なら自動' : '選択した文字の傍線を付け外し。漢字は読みを入力',
       style ? 'Ctrl+U' : PASSAGE_KEYS[mode]);
   const shortcutMode = (e: KeyboardEvent): Mode | undefined => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -264,15 +271,23 @@ function WordDialog({ source, mode, range, single, close, apply }: {
   const [start, setStart] = useState(range.start);
   const covered = (a: Range) => a.start <= start && a.end >= start + target.length;
   const existing = annotations.find(covered)?.part;
-  const [reading, setReading] = useState(existing?.kind === 'ruby' ? existing.ruby : '');
+  const knownReading = (word: string, at: number) => {
+    const part = annotations.find((a) => a.start <= at && a.end >= at + word.length)?.part;
+    if (part?.kind === 'ruby') return ruby || part.text === word ? part.ruby : '';
+    return mode === 'kaki' && part?.style === 'yomi' && part.text === word ? alternatives(part.answer)[0] ?? '' : '';
+  };
+  const [reading, setReading] = useState(() => knownReading(target, start));
   const overlaps = annotations.some((a) => a.start < start + target.length && start < a.end && !(a.part.kind === 'ruby' && covered(a)));
-  const valid = start >= 0 && !!target.trim() && !/[\n【】［］〔〕｜|]/.test(target) &&
-    (!ruby || (!overlaps && !/[【】［］〔〕\n]/.test(reading) && !/[／/]/.test(target)));
   const automatic = single && mode === 'kaki' && (text.match(/[ァ-ヺー]+/g) ?? []).length === 1 && /^[ァ-ヺー]+$/.test(target);
   const remove = !ruby && !automatic && existing?.kind === 'mark' && existing.style === mode;
+  const writing = mode === 'kaki' && !remove && KANJI.test(target);
+  const kana = toKatakana(reading);
+  const valid = start >= 0 && !!target.trim() && !/[\n【】［］〔〕｜|]/.test(target) && !((ruby || writing) && /[／/]/.test(target)) &&
+    (!ruby || (!overlaps && !/[【】［］〔〕\n]/.test(reading)));
+  const ready = valid && (ruby ? !!reading.trim() : !writing || !!kana);
   const replacing = !ruby && !single && !remove && annotations.some((a) => a.start < start + target.length && start < a.end &&
     a.part.kind === 'mark' && a.part.answer);
-  const suggestions = [...text.matchAll(mode === 'kaki' ? /[ァ-ヺー]+/g : /(?:\p{Script=Han}\p{M}*)+/gu)];
+  const suggestions = [...text.matchAll(mode === 'kaki' ? WORD : /(?:\p{Script=Han}\p{M}*)+/gu)];
   const places = target ? occurrences(text, target) : [];
   const place = places.indexOf(start);
   const nearest = (word: string) => word ? occurrences(text, word).reduce((best, at) =>
@@ -287,16 +302,15 @@ function WordDialog({ source, mode, range, single, close, apply }: {
   const choose = (word: string, at: number) => {
     setTarget(word);
     setStart(at);
-    const selected = annotations.find((a) => a.start <= at && a.end >= at + word.length)?.part;
-    setReading(selected?.kind === 'ruby' ? selected.ruby : '');
+    setReading(knownReading(word, at));
   };
   const selection = { start, end: start + target.length };
   return (
     <Dialog title={single && !ruby ? '傍線' : captions[mode]} onClose={close}>
-      <form onSubmit={(e) => { e.preventDefault(); if (valid) apply(selection, reading); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ready) apply(selection, ruby || writing ? reading : ''); }}>
         <div class="dialog-body stack">
           <label>対象の文字
-            <input class="field" value={target} data-autofocus={!target || !ruby ? '' : undefined}
+            <input class="field" value={target} data-autofocus={!target || !(ruby || writing) ? '' : undefined}
               onInput={(e) => choose(e.currentTarget.value, nearest(e.currentTarget.value))} />
           </label>
           {place >= 0 && <div class="word-place">
@@ -313,6 +327,11 @@ function WordDialog({ source, mode, range, single, close, apply }: {
           )}
           {ruby && <label>ふりがな<input class="field" value={reading} data-autofocus=""
             onInput={(e) => setReading(e.currentTarget.value)} /></label>}
+          {writing && <>
+            <label>読み<input class="field" name="reading" value={reading} placeholder="ひらがな・カタカナ" data-autofocus=""
+              spellcheck={false} autoComplete="off" onInput={(e) => setReading(e.currentTarget.value)} /></label>
+            {valid && <p class="word-result">{single ? '問題文' : '本文'}は{kana ? <b>{kana}</b> : 'カタカナの読み'}、答えは<b>{target.trim()}</b>になります。</p>}
+          </>}
           {replacing && <p class="error">選択範囲にある傍線と答えが置き換わります。</p>}
           {target && !valid && <p class="error">{ruby && overlaps ? '傍線とふりがなは重ねられません。' : '本文中の文字を指定してください。'}</p>}
         </div>
@@ -320,7 +339,7 @@ function WordDialog({ source, mode, range, single, close, apply }: {
           {ruby && existing?.kind === 'ruby' &&
             <button type="button" class="button danger" onClick={() => apply(selection, '')}><span class="label">削除</span></button>}
           <button type="button" class="button" onClick={close}><span class="label">キャンセル</span></button>
-          <button class="button primary" disabled={!valid || (ruby && !reading.trim())}><span class="label">{remove ? '傍線を外す' : '適用'}</span></button>
+          <button class="button primary" disabled={!ready}><span class="label">{remove ? '傍線を外す' : '適用'}</span></button>
         </footer>
       </form>
     </Dialog>

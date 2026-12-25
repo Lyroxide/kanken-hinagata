@@ -1,4 +1,4 @@
-import { parseMarkup } from './markup.ts';
+import { alternatives, parseMarkup } from './markup.ts';
 import type { MarkStyle, Segment } from './markup.ts';
 import type { GojiItem, Question } from './paper.ts';
 
@@ -13,7 +13,7 @@ type Span = Pick<Segment, 'text' | 'start' | 'end'>;
 const BRACKETS = { kaki: '【】', yomi: '［］' } as const;
 const KATAKANA = /^[ァ-ヺー]+$/;
 const MARKUP = /[【】［］〔〕｜|\n]/;
-const WORD = /[ァ-ヺー]+|(?:\p{Script=Han}\p{M}*)+/gu;
+export const WORD = /[ァ-ヺー]+|(?:\p{Script=Han}\p{M}*)+/gu;
 
 const marksOf = (text: string) => parseMarkup(text).filter((s) => s.kind === 'mark');
 
@@ -50,12 +50,35 @@ export function toggleMark(text: string, start: number, end: number, style?: Mar
     const plain = unwrap({ text, start: current.start, end: current.end }, [current]);
     return style && style !== current.style ? wrap(plain, style) : plain;
   }
+  const target = clearWord(edit, single);
+  return target ? wrap(target, style) : edit;
+}
+
+function clearWord(edit: Edit, single: boolean): Edit | undefined {
   const selected = selectWord(edit);
-  if (selected.start === selected.end) return edit;
-  const inTheWay = parts.filter((part) =>
+  if (selected.start === selected.end) return;
+  const inTheWay = parseMarkup(edit.text).filter((part) =>
     part.kind !== 'text' && ((single && part.kind === 'mark') || overlaps(part, selected)));
   const target = unwrap(selected, inTheWay);
-  return MARKUP.test(target.text.slice(target.start, target.end)) ? edit : wrap(target, style);
+  return MARKUP.test(target.text.slice(target.start, target.end)) ? undefined : target;
+}
+
+export function toKatakana(reading: string): string | undefined {
+  const kana = reading.trim().normalize('NFKC').replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60));
+  return KATAKANA.test(kana) ? kana : undefined;
+}
+
+export function markWriting(text: string, start: number, end: number, reading: string, { single = false } = {}): Edit {
+  const kana = toKatakana(reading);
+  const target = clearWord({ text, start, end }, single);
+  if (!kana || !target) return { text, start, end };
+  const word = target.text.slice(target.start, target.end);
+  const before = `${target.text.slice(0, target.start)}【`;
+  return {
+    text: `${before}${kana}｜${word}】${target.text.slice(target.end)}`,
+    start: before.length,
+    end: before.length + kana.length,
+  };
 }
 
 function wrap({ text, start, end }: Edit, style?: MarkStyle): Edit {
@@ -82,5 +105,8 @@ export function splitInlineAnswer(question: Question): Question {
   const answers = marksOf(question.text).map((m) => m.answer.trim());
   const answer = answers.find(Boolean);
   if (!answer) return question;
-  return { text: answers.reduce((text, _, i) => setMarkAnswer(text, i, ''), question.text), answer };
+  return {
+    text: answers.reduce((text, _, i) => setMarkAnswer(text, i, ''), question.text),
+    answer: alternatives(question.answer).includes(answer) ? question.answer : answer,
+  };
 }

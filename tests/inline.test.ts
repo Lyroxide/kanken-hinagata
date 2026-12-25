@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editInline, inlineText, markText, rubyText } from '../src/model/inline.ts';
+import { editInline, inlineText, markText, rubyText, writingText } from '../src/model/inline.ts';
 
 describe('editing without markup', () => {
   const source = '〔星／ほし〕を［仰｜あお］ぎ【ミ｜見】る。';
@@ -8,6 +8,10 @@ describe('editing without markup', () => {
     expect(markText(source, { start: 2, end: 3 }, 'yomi', false)).toBe('〔星／ほし〕を仰ぎ【ミ｜見】る。');
     expect(markText('［秋］の夕暮', { start: 2, end: 4 }, 'yomi', true)).toBe('秋の［夕暮］');
     expect(markText('［秋］の夕暮', { start: 2, end: 4 }, 'yomi', false)).toBe('［秋］の［夕暮］');
+  });
+  it('replaces a selected word by its reading and keeps the word as the answer', () => {
+    expect(writingText('〔星／ほし〕と和宮の降嫁。', { start: 5, end: 7 }, 'こうか', false)).toBe('〔星／ほし〕と和宮の【コウカ｜降嫁】。');
+    expect(writingText(source, { start: 2, end: 3 }, 'あお', false)).toBe('〔星／ほし〕を【アオ｜仰】ぎ【ミ｜見】る。');
   });
   it('can edit and remove ruby and add it after another annotation', () => {
     expect(rubyText(source, { start: 0, end: 1 }, 'せい')).toBe('〔星／せい〕を［仰｜あお］ぎ【ミ｜見】る。');

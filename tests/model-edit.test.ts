@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { setMarkAnswer, splitInlineAnswer, toggleMark } from '../src/model/edit.ts';
+import { markWriting, setMarkAnswer, splitInlineAnswer, toggleMark } from '../src/model/edit.ts';
 import type { Edit } from '../src/model/edit.ts';
 
 const parse = (shown: string): [string, number, number] => {
@@ -46,6 +46,18 @@ test('leaves alone what cannot be marked', () => {
   for (const shown of ['一行目|の終\n次|の行', '閉じ|ない［括弧|', '| |']) expect(mark(shown)).toBe(shown);
 });
 
+test('turns a word into a 書き取り whose answer is the word itself', () => {
+  const write = (shown: string, reading: string, options?: { single: boolean }) => show(markWriting(...parse(shown), reading, options));
+  expect(write('和宮の|降嫁|を奏請', 'こうか')).toBe('和宮の【|コウカ|｜降嫁】を奏請');
+  expect(write('和宮の|降嫁|を奏請', ' ｺｳｶ ')).toBe('和宮の【|コウカ|｜降嫁】を奏請');
+  expect(write('|提琴|を弾く', 'ゔぁいおりん')).toBe('【|ヴァイオリン|｜提琴】を弾く');
+  expect(write('【アメ｜雨】が窓を|叩|く', 'たた')).toBe('【アメ｜雨】が窓を【|タタ|｜叩】く');
+  expect(write('【アメ】が窓を|叩|く', 'たた', { single: true })).toBe('アメが窓を【|タタ|｜叩】く');
+  expect(write('春の|［夜｜よる］〔風／かぜ〕|に', 'よかぜ')).toBe('春の【|ヨカゼ|｜夜風】に');
+  for (const reading of ['', '降嫁', 'kouka', 'こう か']) expect(write('和宮の|降嫁|を', reading)).toBe('和宮の|降嫁|を');
+  expect(write('一行|目\n次|の行', 'め')).toBe('一行|目\n次|の行');
+});
+
 test('writes answers into the marks of a passage', () => {
   const text = '【ハル】の［宵｜よい］と〔月／つき〕';
   expect(setMarkAnswer(text, 0, '春')).toBe('【ハル｜春】の［宵｜よい］と〔月／つき〕');
@@ -57,6 +69,7 @@ test('writes answers into the marks of a passage', () => {
 test('moves an answer typed inside the mark to the answer field', () => {
   expect(splitInlineAnswer({ text: '【ハル｜春】の宵', answer: '' })).toEqual({ text: '【ハル】の宵', answer: '春' });
   expect(splitInlineAnswer({ text: '春の［宵|よい］', answer: '古い答え' })).toEqual({ text: '春の［宵］', answer: 'よい' });
+  expect(splitInlineAnswer({ text: '【コク｜国】の宝', answer: '国／國' })).toEqual({ text: '【コク】の宝', answer: '国／國' });
   const untouched = { text: '【ハル】の宵', answer: '春' };
   expect(splitInlineAnswer(untouched)).toBe(untouched);
 });

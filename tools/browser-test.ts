@@ -1242,6 +1242,55 @@ async function passageEditing(p: Page) {
   const { passages } = await saved(p);
   assert.deepEqual(passages, [paper.passages[1],
     { body: '庭の【スミ｜隅】に［梅｜うめ］が咲く。風が【カオ｜薫】る。\n〔宿／しゅく〕に着く。', source: '某「庭の記」' }]);
+
+  await body.fill('幕府は和宮の降嫁を奏請した。\n庭に〔薔薇／ばら〕が咲く。');
+  const reading = p.getByRole('dialog', { name: '書き取り' }).getByRole('textbox', { name: '読み' });
+  await select('降嫁');
+  await button('書き取り').click();
+  assert(await reading.evaluate((el) => el === document.activeElement));
+  assert(await button('適用').isDisabled());
+  await reading.fill('kouka');
+  assert(await button('適用').isDisabled());
+  await reading.fill('こうか');
+  assert.equal(await p.locator('.word-result').innerText(), '本文はコウカ、答えは降嫁になります。');
+  await screenshot(p, 'passage-writing');
+  await p.keyboard.press('Enter');
+  await selected(p, 'body', '', '幕府は和宮のコウカ'.length);
+  assert.equal(await body.inputValue(), '幕府は和宮のコウカを奏請した。\n庭に薔薇が咲く。');
+  assert.equal(await p.locator('[name="answer.0"]').inputValue(), '降嫁');
+  await select('奏請');
+  await p.keyboard.press('Control+i');
+  await p.locator('[name="answer.1"]:focus').waitFor();
+  await p.keyboard.insertText('そうせい');
+  await select('奏請');
+  await p.keyboard.press('Control+u');
+  assert.equal(await reading.inputValue(), 'そうせい');
+  await p.getByRole('dialog').getByText('選択範囲にある傍線と答えが置き換わります。').waitFor();
+  await button('キャンセル').click();
+  await select('薔薇');
+  await p.keyboard.press('Control+u');
+  assert.equal(await reading.inputValue(), 'ばら');
+  await p.keyboard.press('Enter');
+  await selected(p, 'body', '');
+  assert.equal((await saved(p)).passages[1].body, '幕府は和宮の【コウカ｜降嫁】を［奏請｜そうせい］した。\n庭に【バラ｜薔薇】が咲く。');
+  await button('元に戻す').click();
+  assert.equal(await body.inputValue(), '幕府は和宮のコウカを奏請した。\n庭に薔薇が咲く。');
+
+  await p.locator('.section-link').filter({ hasText: '書き取り' }).first().click();
+  const row = p.locator('[data-field="kaki.0"]');
+  const prompt = row.locator('textarea');
+  await prompt.fill('ガラス越しに降嫁の列を見た。');
+  await prompt.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
+  await p.keyboard.press('Control+u');
+  await p.getByRole('dialog', { name: '傍線' }).getByRole('textbox', { name: '読み' }).fill('コウカ');
+  await button('適用').click();
+  await selected(p, 'text', '', 'ガラス越しにコウカ'.length);
+  assert.equal(await row.locator('.mark').innerText(), 'コウカ');
+  assert.equal(await row.locator('[name=answer]').inputValue(), '降嫁');
+  assert.deepEqual((await saved(p)).kaki[0], { text: 'ガラス越しに【コウカ】の列を見た。', answer: '降嫁' });
+  await p.locator('.section-link').last().click();
+  await p.locator('.article-tabs button').nth(1).click();
+
   await body.fill('春のスミと梅の花がカオる夕べ。'.repeat(40));
   for (const word of ['スミ', '梅']) {
     await select(word);
@@ -1252,7 +1301,7 @@ async function passageEditing(p: Page) {
     await assertMarksDoNotMoveText(p);
   }
   await p.close();
-  console.log('Passages: shortcuts, answer and back, linked numbers, ruby chips, moving and exact overlay passed.');
+  console.log('Passages: shortcuts, answer and back, kanji to 書き取り, linked numbers, ruby chips, moving and exact overlay passed.');
 }
 
 async function finding(p: Page) {

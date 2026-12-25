@@ -1,4 +1,4 @@
-import { toggleMark } from './edit.ts';
+import { markWriting, toggleMark } from './edit.ts';
 import { parseMarkup } from './markup.ts';
 import type { MarkStyle, Segment } from './markup.ts';
 
@@ -40,6 +40,11 @@ export function sourceRange(source: string, range: Range): Range {
 export function markText(source: string, range: Range, style: MarkStyle, single: boolean): string {
   const { start, end } = sourceRange(source, range);
   return toggleMark(source, start, end, style, { single }).text;
+}
+
+export function writingText(source: string, range: Range, reading: string, single: boolean): string {
+  const { start, end } = sourceRange(source, range);
+  return markWriting(source, start, end, reading, { single }).text;
 }
 
 export function rubyText(source: string, range: Range, reading: string): string {

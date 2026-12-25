@@ -445,6 +445,8 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 
 .word-place > span { flex: 1; min-width: 0; font-family: var(--serif); }
 .word-place small { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .word-place .icon-button { width: 28px; height: 28px; }
+.word-result { margin-top: -8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.word-result b { margin: 0 2px; font-family: var(--serif); color: var(--ink); }
 mark { background: var(--highlight); color: var(--ink); border-radius: 2px; }
 .word-choices button { padding: 5px 10px; border-radius: 4px; background: var(--faint); }
 .word-choices button[aria-pressed=true] { background: var(--tint); color: var(--accent); }
