@@ -4,9 +4,9 @@ import {
 } from 'lucide-preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedRefs } from '../model/changes.ts';
-import { overlapProblem, placesOf, progress, sectionFor } from '../model/check.ts';
+import { overlapProblem, progress, sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
-import { isConfirmed, setConfirmed, unconfirmed } from '../model/confirm.ts';
+import { setConfirmed, unconfirmed, unconfirmedPlaces } from '../model/confirm.ts';
 import { toggleFlag } from '../model/flags.ts';
 import { gatherHomophones, lengthOf, moveGroupsToEnd } from '../model/homophones.ts';
 import type { Misplaced } from '../model/homophones.ts';
@@ -107,9 +107,8 @@ export function App() {
   };
   const visit: Visit = (problem, range) => {
     setReview((place) => ({ ...place, current: problem }));
-    const places = placesOf(problem);
-    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji }
-      : places?.find((at) => !isConfirmed(paper, problem, at)) ?? places?.[0]);
+    const places = problem.overlap ? unconfirmedPlaces(paper, problem.overlap) : problem.misplaced?.places;
+    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji } : places?.[0]);
     jump(place?.ref ?? problem.ref, undefined, place);
   };
   const jump = (ref: string, answer?: number, issue?: FieldRange) => {

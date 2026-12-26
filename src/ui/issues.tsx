@@ -3,9 +3,8 @@ import type { LucideIcon } from 'lucide-preact';
 import { createContext } from 'preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
-import { placesOf } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
-import { isConfirmed } from '../model/confirm.ts';
+import { unconfirmedPlaces } from '../model/confirm.ts';
 import type { Misplaced } from '../model/homophones.ts';
 import type { KanjiIssue } from '../model/kanji.ts';
 import type { Overlap, Place } from '../model/overlaps.ts';
@@ -26,7 +25,8 @@ export function issuesByRef(paper: Paper, problems: Problem[]): Issues {
   const issues: Issues = new Map();
   for (const p of problems) {
     if (p.level !== 'warning') continue;
-    const refs = new Set(placesOf(p)?.filter((place) => !isConfirmed(paper, p, place)).map((place) => place.ref) ?? [p.ref]);
+    const places = p.overlap ? [...unconfirmedPlaces(paper, p.overlap), ...p.overlap.mentions] : p.misplaced?.places;
+    const refs = new Set(places?.map((place) => place.ref) ?? [p.ref]);
     for (const ref of refs) {
       const list = issues.get(ref);
       if (list) list.push(p);
@@ -92,7 +92,7 @@ function PlacesWarning({ kind, icon: Icon, message, places, paper, listed = plac
 function OverlapWarning({ issue, paper, at, children }: {
   issue: Overlap; paper: Paper; at: string; children?: ComponentChildren;
 }) {
-  const places = issue.kind === 'saved' ? issue.saved : issue.places.filter((place) => place.ref !== at);
+  const places = issue.kind === 'saved' ? issue.saved : [...issue.places, ...issue.mentions].filter((place) => place.ref !== at);
   return <PlacesWarning {...issue} paper={paper} places={places} icon={issue.kind === 'clue' ? Lightbulb : Repeat2} listed={3}>{children}</PlacesWarning>;
 }
 
@@ -176,8 +176,10 @@ export function Warnings({ paper, issues, at }: { paper: Paper; issues: Issues; 
   const convert = useContext(AskToConvert);
   const problems = issues.get(at);
   if (!problems?.length) return null;
-  const confirm = (p: Problem) => <ConfirmButton problem={p} compact
-    place={p.overlap?.places.find((place) => place.ref === at && !isConfirmed(paper, p, place))} />;
+  const confirm = (p: Problem) => {
+    const place = p.overlap && unconfirmedPlaces(paper, p.overlap).find((place) => place.ref === at);
+    return (!p.overlap || place) && <ConfirmButton problem={p} compact place={place} />;
+  };
   const item = (p: Problem) => p.overlap ? <OverlapWarning key={p.confirmKey} paper={paper} at={at} issue={p.overlap}>{confirm(p)}</OverlapWarning>
     : p.misplaced ? <MisplacedWarning issue={p.misplaced}>{confirm(p)}</MisplacedWarning> : p.kanji ? (
     <div class="kanji-warning">

@@ -4,7 +4,7 @@ import {
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { sectionFor } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
-import { isConfirmed } from '../model/confirm.ts';
+import { isConfirmed, stillClash, unconfirmedPlaces } from '../model/confirm.ts';
 import { isFlagged } from '../model/flags.ts';
 import { parseMarkup } from '../model/markup.ts';
 import type { ConfirmKey, Paper } from '../model/paper.ts';
@@ -106,12 +106,13 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
           </div>}
           {shown.map((p) => {
             if (p.overlap) {
-              const { kind, message, places } = p.overlap;
+              const { kind, message, places, mentions } = p.overlap;
               const saved = p.overlap.kind === 'saved' ? p.overlap.saved : [];
               const key = p.confirmKey!;
               const open = expanded.has(key);
-              const checked = places.filter((at) => isConfirmed(paper, p, at));
-              const allChecked = filter === 'confirmed';
+              const over = filter === 'confirmed';
+              const pending = unconfirmedPlaces(paper, p.overlap);
+              const endsWithOne = !stillClash(places.slice(1), p.overlap);
               return <div class="review-conflict" key={key} data-kind={kind}>
                 <button type="button" class="conflict-heading" aria-expanded={open} onClick={(e) => {
                   const conflict = e.currentTarget.parentElement!;
@@ -120,24 +121,26 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
                 }}>
                   {kind === 'clue' ? <Lightbulb /> : <Repeat2 />}
                   <span>{message}</span>
-                  <small>{checked.length && !allChecked ? `残り${places.length - checked.length}` : places.length + saved.length}か所</small>
+                  <small>{pending.length < places.length && !over ? `残り${pending.length}` : places.length + mentions.length + saved.length}か所</small>
                   <ChevronRight />
                 </button>
                 {open && <>
                   {places.map((place) => {
-                    const done = checked.includes(place);
+                    const done = !pending.includes(place);
                     const label = done ? '確認済みを取り消す' : '確認済みにする';
                     return <ComparisonQuestion paper={paper} place={place} jump={(at) => show(p, at)}>
-                      <button type="button" class="text-tool confirm-place" aria-pressed={done} aria-label={label}
+                      {!over && <button type="button" class="text-tool confirm-place" aria-pressed={done} aria-label={label}
                         title={label} onClick={() => confirm(p, !done, place)}>
                         {done ? <CircleCheck /> : <Check />}<span class="label">{done ? '確認済み' : label}</span>
-                      </button>
+                      </button>}
                     </ComparisonQuestion>;
                   })}
+                  {mentions.length + saved.length > 0 && <p class="conflict-elsewhere">ほかに出ている箇所</p>}
+                  {mentions.map((place) => <ComparisonQuestion paper={paper} place={place} jump={(at) => show(p, at)} />)}
                   {saved.map((place) => <ComparisonQuestion paper={place.paper} place={place} />)}
-                  {places.length > 1 && <footer>
-                    <button type="button" class="text-tool" onClick={() => confirm(p, !allChecked)}>
-                      {allChecked ? <RotateCcw /> : <Check />}<span class="label">{allChecked ? 'すべて戻す' : 'すべて確認済みにする'}</span>
+                  {(over || !endsWithOne) && <footer>
+                    <button type="button" class="text-tool" onClick={() => confirm(p, !over)}>
+                      {over ? <RotateCcw /> : <Check />}<span class="label">{over ? '戻す' : 'すべて確認済みにする'}</span>
                     </button>
                   </footer>}
                 </>}
@@ -209,7 +212,7 @@ export function ReviewSteps({ allProblems, paper, place: { filter, current }, vi
       </p>
       <div>
         {problem?.confirmKey && filter !== 'confirmed' && <IconButton
-          label={problem.overlap ? 'すべて確認済みにして次へ' : '確認済みにして次へ'} onClick={() => {
+          label="確認済みにして次へ" onClick={() => {
           confirm(problem, true);
           if (next) visit(next);
         }}><Check /></IconButton>}

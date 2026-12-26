@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from 'vitest';
 import type { Fonts } from '../src/layout/display.ts';
-import { checkPaper, placesOf, progress } from '../src/model/check.ts';
+import { checkPaper, progress } from '../src/model/check.ts';
 import { COUNTS, emptyPaper } from '../src/model/paper.ts';
 import type { Paper } from '../src/model/paper.ts';
 
@@ -29,7 +29,7 @@ function completePaper(): Paper {
 
 let paper: Paper;
 beforeEach(() => void (paper = completePaper()));
-const fieldProblems = (fonts?: Fonts) => checkPaper(paper, fonts).filter((p) => !placesOf(p));
+const fieldProblems = (fonts?: Fonts) => checkPaper(paper, fonts).filter((p) => !p.overlap && !p.misplaced);
 const problems = (fonts?: Fonts) => fieldProblems(fonts).map((p) => `${p.level} ${p.ref} ${p.message}`);
 
 test('a fully filled paper can still have editorial warnings without losing progress', () => {

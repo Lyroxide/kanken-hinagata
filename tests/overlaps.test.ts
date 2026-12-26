@@ -26,7 +26,7 @@ test('a reading can give away a different writing question, even across spelling
   expect(issue.blocksPrint).toBeUndefined();
   expect(issue.level).toBe('warning');
   expect(issue.overlap!.kind).toBe('clue');
-  const [answer, reading] = issue.overlap!.places;
+  const { places: [answer], mentions: [reading] } = issue.overlap!;
   expect(select(p.kaki[3].answer, answer)).toBe('繫留');
   expect(select(inlineText(text).text, reading)).toBe('繋\u{e0100}留');
   const byRow = issuesByRef(p, problems);
@@ -82,8 +82,28 @@ test('the full word comes before partial clues, with the right span even after i
   ['［憂］い。', '［憫］れむ。', '［憂慮］した。', '［憂憫］する。', '憫の後で〔憂／ゆう〕憫する。']
     .forEach((text, i) => p.yomi[i].text = text);
   const full = checkOverlaps(p).find((w) => w.message.includes('答え「憂憫」'))!;
-  expect(full.places.slice(0, 3).map((at) => at.ref)).toEqual(['kaki.0', 'yomi.3', 'yomi.4']);
-  expect(select(inlineText(p.yomi[4].text).text, full.places[2])).toBe('憂憫');
+  expect(full.places.map((at) => at.ref)).toEqual(['kaki.0']);
+  expect(full.mentions.slice(0, 2).map((at) => at.ref)).toEqual(['yomi.3', 'yomi.4']);
+  expect(select(inlineText(p.yomi[4].text).text, full.mentions[1])).toBe('憂憫');
+});
+
+test('every kanji in the message is marked, even where they are apart in the same text', () => {
+  const p = emptyPaper();
+  p.yomi[25].text = '嶺に錦の旗、［深山颪］に吹きなびかされる。';
+  p.yojiImi.items[3].meaning = '文章を深く味わい、その妙を知ること。';
+  p.passages[0].body = '友愛の深情を湛える。遠き山に登り、山を下る。';
+  p.onkun[0].jukugo = '山河';
+  p.onkun[0].kunWord = '深い';
+  const spans = (place: Place) => [place, ...place.otherSpans ?? []].map(({ field, start, end }) => [field, start, end]);
+  const twice = checkOverlaps(p).find((w) => w.message === '出題漢字「深」「山」が重複しています')!;
+  expect(spans(twice.places[1])).toEqual([['kunWord', 0, 1], ['jukugo', 0, 1]]);
+  p.onkun[0] = { ...p.onkun[0], jukugo: '', kunWord: '' };
+  const [warning] = checkOverlaps(p);
+  expect(warning.message).toBe('出題漢字「深」「山」が別の箇所にもあります');
+  const { places: [question], mentions: [meaning, passage] } = warning;
+  expect(spans(question)).toEqual([['text', 6, 8]]);
+  expect(spans(meaning)).toEqual([['meaning', 3, 4]]);
+  expect(spans(passage)).toEqual([['body', 3, 4], ['body', 12, 13]]);
 });
 
 test('unnumbered prose and distractors may give clues, but do not count as two tested targets', () => {
@@ -97,7 +117,7 @@ test('unnumbered prose and distractors may give clues, but do not count as two t
   expect(checkOverlaps(p)).toMatchObject([{ kind: 'kanji', message: expect.stringContaining('別の箇所') }]);
   p.kaki[0].answer = '暮';
   const clue = checkOverlaps(p).find((w) => w.kind === 'clue')!;
-  expect(clue.places.slice(1).map((at) => at.ref).sort()).toEqual(['yojiImi.dummies.0', 'yojiImi.dummies.1']);
+  expect(clue.mentions.map((at) => at.ref).sort()).toEqual(['yojiImi.dummies.0', 'yojiImi.dummies.1']);
 });
 
 test('no question-sheet warning treats the unprinted half of an idiom as a reading', () => {
@@ -122,10 +142,10 @@ test('each passage mark is independent even within one article, but its hidden k
   const duplicate = checks.find((w) => w.kind === 'kanji' && w.message.includes('鴻'))!;
   expect(duplicate.places.map((place) => place.field)).toEqual(['answer.0', 'answer.2']);
   const clues = checks.filter((w) => w.kind === 'clue');
-  expect(clues.map((w) => w.places.map((place) => place.label))).toEqual([
+  expect(clues.map((w) => [...w.places, ...w.mentions].map((place) => place.label))).toEqual([
     ['文章A 書き取り1 答え', '文章B 読みイ'], ['文章A 書き取り2 答え', '文章B 読みイ'],
   ]);
-  for (const clue of clues) expect(select(inlineText(p.passages[1].body).text, clue.places[1])).toBe('鴻');
+  for (const clue of clues) expect(select(inlineText(p.passages[1].body).text, clue.mentions[0])).toBe('鴻');
   p.passages.pop();
   expect(checkOverlaps(p).filter((w) => w.kind === 'clue')).toEqual([]);
   p.passages[0].body += '鴻。';
@@ -144,7 +164,7 @@ test('both writing halves, secondary answers, boxed distractors, definitions, au
   p.meta.author = '雉田';
   const clues = checkOverlaps(p).filter((w) => w.kind === 'clue');
   expect(clues).toHaveLength(4);
-  const sources = Object.fromEntries(clues.map(({ places: [answer, ...shown] }) => [answer.ref, shown.map((at) => at.ref)]));
+  const sources = Object.fromEntries(clues.map(({ places: [answer], mentions }) => [answer.ref, mentions.map((at) => at.ref)]));
   expect(sources).toMatchObject({
     'yojiKaki.items.0': expect.arrayContaining(['goi.items.0']),
     'yojiKaki.items.5': ['yojiImi.dummies.1'],
@@ -164,14 +184,14 @@ test('only printed idiom spellings can give a hint, including a clue in the same
   p.yojiKaki.items[0].word = '以心伝心';
   const [clue] = checkOverlaps(p);
   expect(clue.kind).toBe('clue');
-  expect(clue.places.map((at) => [at.start, at.end])).toEqual([[1, 2], [3, 4]]);
+  expect([...clue.places, ...clue.mentions].map((at) => [at.start, at.end])).toEqual([[1, 2], [3, 4]]);
 });
 
 test.each([['𠮟', '叱'], ['雲', '𠮟'], ['葛\u{e0100}湯', '𠮟']])('a kanji in ruby selects the entire editable base %s', (base, ruby) => {
   const p = emptyPaper();
   p.yomi[1].text = `〔${base}／${ruby}〕を読む。`;
   p.kaki[0].answer = '叱';
-  const link = checkOverlaps(p)[0].places.find((at) => at.label.includes('ふりがな'))!;
+  const link = checkOverlaps(p)[0].mentions.find((at) => at.label.includes('ふりがな'))!;
   expect(select(inlineText(p.yomi[1].text).text, link)).toBe(base);
 });
 
@@ -181,7 +201,7 @@ test('a ruby clue to a reading is linked to the base, not to its hidden markup',
   p.goi.items[0].meaning = '〔薔薇／ばら〕の花。';
   const [clue] = checkOverlaps(p);
   expect(clue.message).toContain('ふりがな');
-  expect(clue.places.map((place) => place.ref)).toEqual(['yomi.1', 'goi.items.0']);
+  expect(clue).toMatchObject({ places: [{ ref: 'yomi.1' }], mentions: [{ ref: 'goi.items.0' }] });
 });
 
 test('the fixed character list matches the two blank question pages and excludes key-only text', async () => {

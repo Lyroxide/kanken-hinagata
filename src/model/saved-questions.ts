@@ -63,7 +63,7 @@ export function savedOverlaps(paper: Paper, index: QuestionIndex): Overlap[] {
     }
     if (saved.size) results.push({
       kind: 'saved', message: `「${matches.join('」「')}」は別の模試でも出題されています`,
-      places: [place], saved: [...saved],
+      places: [place], mentions: [], saved: [...saved],
     });
   }
   return results;

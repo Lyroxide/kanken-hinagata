@@ -331,11 +331,19 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   );
 }
 
-export function Excerpt({ text, start, end, around }: Range & { text: string; around: number }) {
-  const from = Math.max(0, start - around);
-  const to = end + around;
-  const flat = (part: string) => part.replaceAll('\n', ' ');
-  return <span>{from > 0 && '…'}{flat(text.slice(from, start))}<mark>{flat(text.slice(start, end))}</mark>{flat(text.slice(end, to))}{to < text.length && '…'}</span>;
+export function Excerpt({ text, marks, around }: { text: string; marks: Range[]; around: number }) {
+  const part = (from: number, to: number) => text.slice(Math.max(0, from), to).replaceAll('\n', ' ');
+  const between = (from: number, to: number) => to - from > 2 * around
+    ? part(from, from + around) + '…' + part(to - around, to) : part(from, to);
+  const from = marks[0].start - around;
+  const to = marks.at(-1)!.end + around;
+  return <span>
+    {from > 0 && '…'}{part(from, marks[0].start)}
+    {marks.map(({ start, end }, i) => <>
+      <mark>{part(start, end)}</mark>{i + 1 < marks.length ? between(end, marks[i + 1].start) : part(end, to)}
+    </>)}
+    {to < text.length && '…'}
+  </span>;
 }
 
 function ReadingBar({ mode, word, asks, replaces, known, apply, cancel, leave }: Asked & {

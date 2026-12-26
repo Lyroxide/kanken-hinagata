@@ -5,37 +5,40 @@ import type { ConfirmKey, Paper } from './paper.ts';
 export const confirmKey = (refs: string | Iterable<string>, message: string): ConfirmKey =>
   `${typeof refs === 'string' ? refs : [...new Set(refs)].sort().join(',')} ${message}`;
 
-function placeKey({ places, message }: Overlap, { ref, field, start, end }: Place) {
+function placeKey({ places, mentions, message }: Overlap, { ref, field, start, end }: Place) {
   const tagged = `${ref}:${field}:${start}:${end}`;
-  return confirmKey(places.map((place) => place.ref === ref ? tagged : place.ref), message);
+  return confirmKey([...places, ...mentions].map((place) => place.ref === ref ? tagged : place.ref), message);
 }
 
-export function isConfirmed(paper: Paper, { confirmKey, overlap }: Problem, place?: Place): boolean {
+export const unconfirmedPlaces = (paper: Paper, overlap: Overlap) =>
+  overlap.places.filter((place) => !paper.confirmed?.includes(placeKey(overlap, place)));
+
+export const stillClash = (places: Place[], { mentions }: Overlap) => places.length > (mentions.length ? 0 : 1);
+
+export function isConfirmed(paper: Paper, { confirmKey, overlap }: Problem): boolean {
   if (!paper.confirmed || !confirmKey) return false;
-  return paper.confirmed.includes(confirmKey) || !!(place && overlap && paper.confirmed.includes(placeKey(overlap, place)));
+  if (paper.confirmed.includes(confirmKey)) return true;
+  if (!overlap) return false;
+  const left = unconfirmedPlaces(paper, overlap);
+  return left.length < overlap.places.length && !stillClash(left, overlap);
 }
 
 export const unconfirmed = (paper: Paper, problems: Problem[]) => problems.filter((p) => !isConfirmed(paper, p));
 
-export function setConfirmed(paper: Paper, { confirmKey, overlap }: Problem, confirmed: boolean, place?: Place) {
+export function setConfirmed(paper: Paper, problem: Problem, confirmed: boolean, place?: Place) {
+  const { confirmKey, overlap } = problem;
   if (confirmKey === undefined) return;
   const keys = new Set(paper.confirmed);
-  const wasGroupConfirmed = keys.delete(confirmKey);
-  if (overlap) {
-    const parts = overlap.places.map((at) => placeKey(overlap, at));
-    if (place) {
-      if (wasGroupConfirmed) for (const part of parts) keys.add(part);
-      const key = placeKey(overlap, place);
-      if (confirmed) keys.add(key);
-      else keys.delete(key);
-      if (!parts.every((part) => keys.has(part))) {
-        storeKeys(paper, [...keys]);
-        return;
-      }
-    }
-    for (const part of parts) keys.delete(part);
+  if (overlap && place && !isConfirmed(paper, problem)) {
+    const key = placeKey(overlap, place);
+    if (confirmed) keys.add(key);
+    else keys.delete(key);
+    storeKeys(paper, [...keys]);
+    if (!isConfirmed(paper, problem)) return;
   }
+  for (const at of overlap?.places ?? []) keys.delete(placeKey(overlap!, at));
   if (confirmed) keys.add(confirmKey);
+  else keys.delete(confirmKey);
   storeKeys(paper, [...keys]);
 }
 

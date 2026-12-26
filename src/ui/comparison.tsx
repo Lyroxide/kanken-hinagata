@@ -12,17 +12,19 @@ import { Excerpt } from './marked-field.tsx';
 
 function question(paper: Paper, place: Place) {
   const { ref, field, start, end } = place;
+  const spans = [place, ...place.otherSpans ?? []];
   const [group, list, item] = ref.split('.');
   const index = Number(item ?? list);
   const line = (name: string, value: string, label = fieldName(name)) => {
     if (!value) return null;
     const { text, annotations } = isProse(name) ? inlineText(value) : { text: value, annotations: [] };
-    const ruby = annotations.find((a) => a.part.kind === 'ruby' && a.start < end && start < a.end)?.part;
+    const marks = spans.filter((span) => span.field === name);
+    const rubies = annotations.filter((a) => a.part.kind === 'ruby' && marks.some((mark) => a.start < mark.end && mark.start < a.end));
     return <div class="comparison-field">
       <dt>{label}</dt>
-      <dd>{name === field ? <>
-        <Excerpt text={text} start={start} end={end} around={32} />
-        {ruby?.kind === 'ruby' && <small>（{ruby.text}：{ruby.ruby}）</small>}
+      <dd>{marks.length ? <>
+        <Excerpt text={text} marks={marks} around={32} />
+        {rubies.map(({ part }) => part.kind === 'ruby' && <small>（{part.text}：{part.ruby}）</small>)}
       </> : text}</dd>
     </div>;
   };
@@ -35,7 +37,7 @@ function question(paper: Paper, place: Place) {
     const mark = field === 'body' ? marks.find((a) => a.start < end && start < a.end) : marks[Number(field.split('.')[1])];
     return <>
       {field === 'body' ? line(field, body) : mark && <div class="comparison-field">
-        <dt>本文</dt><dd><Excerpt text={text} start={mark.start} end={mark.end} around={32} /></dd>
+        <dt>本文</dt><dd><Excerpt text={text} marks={[mark]} around={32} /></dd>
       </div>}
       {mark?.part.kind === 'mark' && line(`answer.${marks.indexOf(mark)}`, mark.part.answer)}
     </>;

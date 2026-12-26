@@ -76,7 +76,7 @@ export function SearchDialog({ paper, initial, close, jump }: {
           <button type="button" role="option" id={`search-${i}`} tabIndex={-1} aria-selected={i === active} onClick={() => open(hit)}>
             <small>{placeLabel(hit.ref)}{hit.field && sectionFor(hit.ref) !== 'meta' && `　${fieldName(hit.field)}`}</small>
             {hit.text !== undefined && <span class="search-text">
-              <Excerpt text={hit.text} start={hit.start!} end={hit.end!} around={16} />{hit.ruby && `（${hit.ruby}）`}
+              <Excerpt text={hit.text} marks={[{ start: hit.start!, end: hit.end! }]} around={16} />{hit.ruby && `（${hit.ruby}）`}
             </span>}
           </button>
         ))}

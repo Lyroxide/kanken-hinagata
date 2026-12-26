@@ -393,6 +393,7 @@ dialog::backdrop { background: var(--scrim); }
 .conflict-heading:focus-visible { outline-offset: -2px; }
 .review-conflict .comparison-question { margin: 0 18px 0 43px; padding-block: 5px 8px; }
 .review-conflict .comparison-question + .comparison-question { border-top: 1px solid var(--faint); }
+.conflict-elsewhere { margin: 0 18px 0 43px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 500; color: var(--muted); }
 .review-conflict dl { display: flex; flex-wrap: wrap; gap: 2px 22px; margin: 0; }
 .review-conflict .comparison-field { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .review-conflict footer { display: flex; justify-content: end; padding: 4px 18px 8px; border-top: 1px solid var(--faint); }
@@ -463,7 +464,7 @@ dialog::backdrop { background: var(--scrim); }
 .comparison-field dd { margin: 0; font: 500 16px/1.65 var(--serif); }
 @media (max-width: 560px) {
   .conflict-heading { padding: 10px 12px; gap: 6px; }
-  .review-conflict .comparison-question { margin-inline: 14px; }
+  .review-conflict .comparison-question, .conflict-elsewhere { margin-inline: 14px; }
   .comparison-question .confirm-place { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; }
   .comparison-question .confirm-place .label { display: none; }
   .review-conflict footer { padding-inline: 14px; }

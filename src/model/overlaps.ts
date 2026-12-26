@@ -7,12 +7,16 @@ import type { Segment } from './markup.ts';
 import { choiceBoxesOf, defaultTitle, isJun1 } from './paper.ts';
 import type { ChoiceBox, Paper } from './paper.ts';
 
-export interface Place {
-  ref: string;
+interface Span {
   field: string;
-  label: string;
   start: number;
   end: number;
+}
+
+export interface Place extends Span {
+  ref: string;
+  label: string;
+  otherSpans?: Span[];
 }
 
 export interface SavedPlace extends Place {
@@ -22,6 +26,7 @@ export interface SavedPlace extends Place {
 export type Overlap = {
   message: string;
   places: Place[];
+  mentions: Place[];
 } & ({ kind: 'question' | 'choice' | 'kanji' | 'clue' } | { kind: 'saved'; saved: SavedPlace[] });
 
 type Role = 'answer' | 'target' | 'given' | 'text' | 'ruby';
@@ -60,12 +65,29 @@ export function wordKey(text: string) {
   return promptKey(text).replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60));
 }
 
-function add(list: Locations, id: string, place: Place) {
+function keepFirstSpan(list: Locations, id: string, place: Place) {
   const found = list.get(id);
   if (!found) list.set(id, place);
   else if (found.field === place.field && place.start <= found.end && place.end >= found.start) {
     list.set(id, { ...found, start: Math.min(found.start, place.start), end: Math.max(found.end, place.end) });
   }
+}
+
+function collectSpans(list: Locations, id: string, place: Place) {
+  const found = list.get(id);
+  if (!found) {
+    list.set(id, place);
+    return;
+  }
+  const elsewhere = ({ field }: Span) => Number(field !== found.field);
+  const spans: Span[] = [];
+  for (const { field, start, end } of [found, ...found.otherSpans ?? [], place].sort((a, b) => elsewhere(a) - elsewhere(b) || a.start - b.start)) {
+    const last = spans.at(-1);
+    if (last?.field === field && start <= last.end) last.end = Math.max(last.end, end);
+    else spans.push({ field, start, end });
+  }
+  const [first, ...otherSpans] = spans;
+  list.set(id, { ...found, ...first, otherSpans: otherSpans.length ? otherSpans : undefined });
 }
 
 function comparePrompts(prompts: Prompts): Overlap[] {
@@ -78,7 +100,7 @@ function comparePrompts(prompts: Prompts): Overlap[] {
     seen.add(group);
     const words = graphemes(text.trim().slice(0, 80));
     const excerpt = words.length > 18 ? words.slice(0, 17).join('') + '…' : words.join('');
-    results.push({ kind: 'question', message: `問題「${excerpt}」が重複しています`, places: [...locations.values()] });
+    results.push({ kind: 'question', message: `問題「${excerpt}」が重複しています`, places: [...locations.values()], mentions: [] });
   }
   return results;
 }
@@ -107,7 +129,7 @@ function compareChoices(paper: Paper): Overlap[] {
       groups.set(key, group);
     }
     return [...groups.values()].filter(({ places }) => places.size > 1).map(({ words, places }): Overlap => ({
-      kind: 'choice', message: `選択肢「${[...words].join('」「')}」が重複しています`, places: [...places.values()],
+      kind: 'choice', message: `選択肢「${[...words].join('」「')}」が重複しています`, places: [...places.values()], mentions: [],
     }));
   });
 }
@@ -154,6 +176,7 @@ function matchWord({ text, at }: Fragment, word: string[]): Place | undefined {
 
 function fullAnswer(id: string, links: Locations, fragments: Fragments) {
   const matches: Locations = new Map();
+  let answer: Place | undefined;
   let complete: string | undefined;
   for (const { text, at } of fragments.get(id) ?? []) {
     for (const spelling of alternatives(text)) {
@@ -167,7 +190,7 @@ function fullAnswer(id: string, links: Locations, fragments: Fragments) {
           if (!complete) {
             const start = at.start + text.indexOf(spelling);
             complete = spelling;
-            matches.set('answer', { ...at, start, end: start + spelling.length });
+            answer = { ...at, start, end: start + spelling.length };
           }
           matches.set(key, match);
           break;
@@ -175,9 +198,9 @@ function fullAnswer(id: string, links: Locations, fragments: Fragments) {
       }
     }
   }
-  if (!complete) return;
+  if (!answer) return;
   for (const [key, place] of links) if (!matches.has(key)) matches.set(key, place);
-  return { complete, places: matches };
+  return { complete, places: new Map([['answer', answer]]), mentions: matches };
 }
 
 function compareGlyphs(glyphs: Glyphs, fragments: Fragments, paper: Paper) {
@@ -188,13 +211,14 @@ function compareGlyphs(glyphs: Glyphs, fragments: Fragments, paper: Paper) {
   interface Group {
     chars: string[];
     places: Locations;
+    mentions: Locations;
     sheets: Set<number>;
     priority: number;
     complete?: string;
   }
   const groups = new Map<string, Group>();
   const group = (id: string, char: string, priority: number): Group => {
-    const result: Group = groups.get(id) ?? { chars: [], places: new Map(), sheets: new Set(), priority };
+    const result: Group = groups.get(id) ?? { chars: [], places: new Map(), mentions: new Map(), sheets: new Set(), priority };
     result.chars.push(char);
     result.priority = Math.max(result.priority, priority, levelOf(char) === 'jouyou' ? 0 : 2);
     groups.set(id, result);
@@ -207,51 +231,54 @@ function compareGlyphs(glyphs: Glyphs, fragments: Fragments, paper: Paper) {
       const same = repeatsExpected ? new Map([...all].filter(([key]) => ASKS_JOUYOU.test(key))) : all;
       if (same.size < 2) continue;
       const repeated = group(`${type}:${[...same.keys()].join(',')}`, char, 2);
-      for (const [key, place] of same) add(repeated.places, key, place);
+      for (const [key, place] of same) collectSpans(repeated.places, key, place);
     }
     const sheets = fixed.flatMap((chars, i) => chars.includes(char) ? [i + 1] : []);
     if (answer.size && (target.size || given.size || text.size || ruby.size || sheets.length)) {
       for (const [id, place] of answer) {
         const clue = group('clue:' + id, char, target.size ? 3 : 1);
-        add(clue.places, 'answer', place);
-        for (const printed of [target, given, ruby, text]) for (const [key, hit] of printed) add(clue.places, key, hit);
+        collectSpans(clue.places, 'answer', place);
+        for (const printed of [target, given, ruby, text]) for (const [key, hit] of printed) collectSpans(clue.mentions, key, hit);
         for (const page of sheets) clue.sheets.add(page);
       }
     }
     if (repeatsExpected && ![...target.keys()].some((key) => ASKS_JOUYOU.test(key))) continue;
     if (target.size && ruby.size) {
       const note = group('ruby:' + [...target.keys()].join(','), char, 2);
-      for (const printed of [target, ruby]) for (const [key, hit] of printed) add(note.places, key, hit);
+      for (const [key, hit] of target) collectSpans(note.places, key, hit);
+      for (const [key, hit] of ruby) collectSpans(note.mentions, key, hit);
     } else if (!repeatsExpected && target.size === 1 && !answer.size && (text.size || given.size)) {
       const [id, place] = target.entries().next().value!;
       const others = [...given, ...text].filter(([, hit]) => hit.ref !== place.ref || place.field === 'body');
       if (!others.length) continue;
       const note = group('repeat:' + id, char, 0);
-      add(note.places, id, place);
-      for (const [key, hit] of others) add(note.places, key, hit);
+      collectSpans(note.places, id, place);
+      for (const [key, hit] of others) collectSpans(note.mentions, key, hit);
     }
   }
   for (const [id, group] of groups) {
     if (!id.startsWith('clue:')) continue;
-    const full = fullAnswer(id, group.places, fragments);
+    const full = fullAnswer(id, group.mentions, fragments);
     if (full) Object.assign(group, full, { priority: 4 });
     else if (group.chars.every(expectsRepeatsOf)) groups.delete(id);
   }
   const warnings: Overlap[] = [];
-  for (const [id, { chars, places, sheets, complete }] of [...groups].sort((a, b) => b[1].priority - a[1].priority)) {
+  for (const [id, group] of [...groups].sort((a, b) => b[1].priority - a[1].priority)) {
+    const { chars, sheets, complete } = group;
     const letters = `「${chars.join('」「')}」`;
+    const found = { places: [...group.places.values()], mentions: [...group.mentions.values()] };
     if (id.startsWith('clue:')) {
       const where = sheets.size ? `（${[...sheets].sort().join('・')}枚目の固定文を含む）` : '';
       const message = complete ? `答え「${complete}」が問題用紙に出ています` : `答えの${letters}が問題用紙にもあります${where}`;
-      warnings.push({ kind: 'clue', message, places: [...places.values()] });
+      warnings.push({ kind: 'clue', message, ...found });
     } else if (id.startsWith('ruby:')) {
       const message = `出題漢字${letters}に別の箇所でふりがなが付いています`;
-      warnings.push({ kind: 'clue', message, places: [...places.values()] });
+      warnings.push({ kind: 'clue', message, ...found });
     } else if (id.startsWith('repeat:')) {
       const message = `出題漢字${letters}が別の箇所にもあります`;
-      warnings.push({ kind: 'kanji', message, places: [...places.values()] });
+      warnings.push({ kind: 'kanji', message, ...found });
     } else {
-      warnings.push({ kind: 'kanji', message: `出題漢字${letters}が重複しています`, places: [...places.values()] });
+      warnings.push({ kind: 'kanji', message: `出題漢字${letters}が重複しています`, ...found });
     }
   }
   return warnings;
@@ -285,7 +312,7 @@ export function checkOverlaps(paper: Paper): Overlap[] {
         glyphs.set(key, entry);
       }
       const start = at.start + index;
-      add(entry[role], owner, at.end > at.start ? at : { ...at, start, end: start + char.length });
+      keepFirstSpan(entry[role], owner, at.end > at.start ? at : { ...at, start, end: start + char.length });
     }
   };
   const answer = (text: string, ref: string, label: string) =>

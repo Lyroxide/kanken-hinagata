@@ -1,7 +1,7 @@
 import { ArrowRight, Check } from 'lucide-preact';
 import { kanaNumbers, passageCounts, passageMarks } from '../model/answers.ts';
 import type { Problem } from '../model/check.ts';
-import { isConfirmed } from '../model/confirm.ts';
+import { unconfirmedPlaces } from '../model/confirm.ts';
 import { isFlagged } from '../model/flags.ts';
 import type { Paper } from '../model/paper.ts';
 import { dummiesOf } from '../model/table.ts';
@@ -60,7 +60,7 @@ function markCells({ paper, position, issues }: Props): Cell[] {
     marks.filter((mark) => mark.passage === passage).forEach(({ style, number, answer }, n) => {
       const field = `answer.${n}`;
       const about = (p: Problem) => p.answer === n || p.kanji?.field === field
-        || !!p.overlap?.places.some((place) => place.ref === ref && place.field === field && !isConfirmed(paper, p, place));
+        || !!p.overlap && unconfirmedPlaces(paper, p.overlap).some((place) => place.ref === ref && place.field === field);
       const label = style === 'kaki' ? String(number) : kanaNumbers[number - 1] ?? String(number);
       places.set(style + number, { ref, label, answer: n, unfinished: !answer.trim(), issues: (issues.get(ref) ?? []).filter(about),
         name: `文章${String.fromCharCode(65 + passage)}の${style === 'kaki' ? '書き取り' : '読み'}${label}` });

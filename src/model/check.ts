@@ -10,7 +10,7 @@ import type { KanjiIssue } from './kanji.ts';
 import { alternatives, BLANK, parseMarkup, parseQuestion } from './markup.ts';
 import type { MarkStyle } from './markup.ts';
 import { checkOverlaps } from './overlaps.ts';
-import type { Overlap } from './overlaps.ts';
+import type { Overlap, Place } from './overlaps.ts';
 import { COUNTS, isJun1, passageKakiCount } from './paper.ts';
 import type { ConfirmKey, Jun1Paper, Paper, Question } from './paper.ts';
 
@@ -34,16 +34,16 @@ export interface Problem {
   missingMarks?: number;
 }
 
-export const placesOf = ({ overlap, misplaced }: Problem) => (overlap ?? misplaced)?.places;
-
-function aboutPlaces({ places, message }: Overlap | Misplaced): Problem {
+function aboutPlaces(places: Place[], message: string): Problem {
   return {
     ref: places[0].ref, section: sectionFor(places[0].ref), level: 'warning', message,
     confirmKey: confirmKey(places.map((place) => place.ref), message),
   };
 }
 
-export const overlapProblem = (overlap: Overlap): Problem => ({ ...aboutPlaces(overlap), overlap });
+export const overlapProblem = (overlap: Overlap): Problem => ({
+  ...aboutPlaces([...overlap.places, ...overlap.mentions], overlap.message), overlap,
+});
 
 const HIRAGANA = /^[ぁ-ゖー]+$/;
 const KATAKANA = /^[ァ-ヺー]+$/;
@@ -239,7 +239,7 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   questions('koji', 'kaki');
   checkPassages(paper, problems, at);
   checkCharacters(paper, fonts, at);
-  for (const misplaced of checkHomophones(paper)) problems.push({ ...aboutPlaces(misplaced), misplaced });
+  for (const misplaced of checkHomophones(paper)) problems.push({ ...aboutPlaces(misplaced.places, misplaced.message), misplaced });
   for (const overlap of checkOverlaps(paper)) problems.push(overlapProblem(overlap));
   return problems;
 }
