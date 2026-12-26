@@ -1,12 +1,13 @@
-import { ArrowLeftRight, Plus, Trash2, X } from 'lucide-preact';
+import { ArrowLeftRight, Bookmark, Plus, Trash2, X } from 'lucide-preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { kanaNumbers, passageMarks } from '../model/answers.ts';
-import { remapConfirmed } from '../model/confirm.ts';
 import { setMarkAnswer } from '../model/edit.ts';
+import { isFlagged, toggleFlag } from '../model/flags.ts';
 import { parseMarkup } from '../model/markup.ts';
 import { COUNTS, MAX_PASSAGES, passageKakiCount } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
-import { Confirm, IconButton } from './controls.tsx';
+import { remapNotes } from '../model/rows.ts';
+import { Confirm, IconButton, Ribbon, withKeys } from './controls.tsx';
 import { selectField, Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { MarkedField, ProseField } from './marked-field.tsx';
@@ -25,7 +26,7 @@ export function PassageTabs({ tab, paper, change, switchTab }: Props) {
     <div class="editor-tabs article-tabs" role="group" aria-label="文章">
       {paper.passages.map((_, i) => (
         <button aria-pressed={tab === i} onClick={() => switchTab(i)}>
-          <span>文章</span>{String.fromCharCode(65 + i)}
+          <span>文章</span>{String.fromCharCode(65 + i)}{isFlagged(paper, `passages.${i}`) && <Ribbon />}
         </button>
       ))}
       {paper.passages.length < MAX_PASSAGES && <IconButton label="文章を追加" onClick={() => {
@@ -41,6 +42,7 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
   const ref = `passages.${tab}`;
   const article = paper.passages[tab];
   const letter = String.fromCharCode(65 + tab);
+  const flagged = isFlagged(paper, ref);
   const marks = passageMarks(paper.passages);
   const here = marks.filter((m) => m.passage === tab);
   const count = marks.filter((m) => m.style === 'kaki').length;
@@ -57,7 +59,7 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
   const swapWith = (to: number) => {
     change((p) => {
       [p.passages[tab], p.passages[to]] = [p.passages[to], p.passages[tab]];
-      remapConfirmed(p, 'passages', (n) => n === tab ? to : n === to ? tab : n);
+      remapNotes(p, 'passages', (n) => n === tab ? to : n === to ? tab : n);
     });
     switchTab(to);
   };
@@ -72,7 +74,9 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
     <div class="passage-editor stack" data-field={ref} ref={editor}>
       <div class="row-heading">
         <div class="passage-totals"><span>書き取り <b>{count}</b> / {passageKakiCount(paper)}</span><span>読み <b>{marks.length - count}</b> / {COUNTS.passageYomi}</span></div>
-        {paper.passages.length > 1 && <div class="passage-tools">
+        <div class="passage-tools">
+          <IconButton label={`文章${letter}をあとで見直す`} class="flag" aria-pressed={flagged}
+            data-tip={withKeys(flagged ? '見直しの印を外す' : 'あとで見直す', 'Ctrl+B')} onClick={() => change((p) => toggleFlag(p, ref))}><Bookmark /></IconButton>
           {neighbours.map((i) => {
             const other = String.fromCharCode(65 + i);
             const label = `文章${letter}と${other}を入れ替え`;
@@ -82,8 +86,8 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
               </button>
             );
           })}
-          <IconButton label={`文章${letter}を削除`} onClick={() => setConfirm(true)}><Trash2 /></IconButton>
-        </div>}
+          {paper.passages.length > 1 && <IconButton label={`文章${letter}を削除`} onClick={() => setConfirm(true)}><Trash2 /></IconButton>}
+        </div>
       </div>
       <ProseField name="source" label="出典" source={article.source} placeholder="著者名「作品名」"
         onChange={(value, typing) => change((p) => p.passages[tab].source = value, typing ? ref + '.source' : undefined)} />
@@ -100,7 +104,7 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
           return (
             <div class={`passage-answer${(pointed ?? entered) === i ? ' active' : ''}`} onMouseEnter={() => point(i)} onFocusIn={() => enter(i)} onFocusOut={() => enter(null)}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
+                if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
                 const { mark, caret } = added.current ?? {};
                 added.current = null;
                 if (mark !== i || caret === undefined) return;
@@ -127,7 +131,7 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
         accept={() => {
           change((p) => {
             p.passages.splice(tab, 1);
-            remapConfirmed(p, 'passages', (n) => n === tab ? -1 : n > tab ? n - 1 : n);
+            remapNotes(p, 'passages', (n) => n === tab ? -1 : n > tab ? n - 1 : n);
           });
           switchTab(Math.min(tab, paper.passages.length - 2));
           setConfirm(false);

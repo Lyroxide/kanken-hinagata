@@ -1137,6 +1137,219 @@ async function grouping(p: Page) {
   console.log('同音: offer, confirm, links, gathering, moving as one, hopping over, leaving, undo and focus passed.');
 }
 
+async function navigating(p: Page) {
+  track(p);
+  const paper = structuredClone(referencePaper);
+  paper.yomi[3].answer = 'カナエ';
+  paper.yomi[6] = { text: '', answer: '' };
+  paper.yomi[25].answer = '';
+  paper.goi.dummies[1] = '';
+  paper.jukujikun[2].word = '［海豚｜いるか］';
+  paper.passages = [{ body: '庭の【スミ｜隅】に［梅｜うめ］が咲く。', source: '某「庭の記」' }, { body: '風が【カオ｜】る。', source: '某「風の記」' }];
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const cell = (text: string) => p.locator('.cell').filter({ hasText: new RegExp(`^${text}$`) });
+  const focused = (ref: string, name: string) => p.waitForFunction(([ref, name]) => {
+    const el = document.activeElement;
+    return el?.getAttribute('name') === name && el.closest<HTMLElement>('[data-field]')?.dataset.field === ref;
+  }, [ref, name]);
+  const tabs = () => p.locator('.editor-tabs button').allInnerTexts();
+  const section = (name: string) => p.locator('.section-link').filter({ hasText: name }).first().click();
+  const states = (name: string) => p.locator(`.cell.${name}`).allInnerTexts();
+
+  assert.deepEqual(await tabs(), ['音読み19/20', '訓読み9/10']);
+  assert.equal(await p.locator('.cell').count(), 20);
+  assert.deepEqual([await states('unfinished'), await states('warned')], [['7'], ['4']]);
+  await button('次の未入力へ').click();
+  await focused('yomi.6', 'text');
+  assert.equal(await p.locator('.cell[aria-current]').innerText(), '7');
+  await p.keyboard.type('朝の湖水。');
+  await p.keyboard.press('Control+Enter');
+  await focused('yomi.6', 'answer');
+  await p.keyboard.type('こすい');
+  await p.keyboard.press('Control+Enter');
+  await focused('yomi.25', 'answer');
+  assert.deepEqual(await states('unfinished'), ['26']);
+  await p.keyboard.type('かな');
+  assert.match((await tabs())[1], /10\/10/);
+  await p.keyboard.press('Control+Enter');
+  await focused('goi.dummies.1', 'reading');
+  assert.equal(await p.locator('.cell[aria-current]').innerText(), '選択肢');
+  await p.keyboard.type('あき');
+  await p.keyboard.press('Control+Enter');
+  await focused('passages.1', 'answer.0');
+  assert.equal(await p.locator('.cell').count(), 20);
+  assert.equal(await p.locator('.cell[aria-current]').innerText(), '2');
+  await screenshot(p, 'navigator-passages');
+  await p.keyboard.type('薫');
+  await p.keyboard.press('Control+Enter');
+  await focused('passages.1', 'body');
+  await cell('ア').click();
+  await focused('passages.0', 'answer.1');
+  await p.keyboard.press('Control+Enter');
+  await focused('passages.1', 'body');
+  await p.keyboard.press('Control+Enter');
+  await focused('yomi.6', 'text');
+
+  await cell('7').focus();
+  await p.keyboard.press('ArrowRight');
+  await p.keyboard.press('ArrowDown');
+  await p.keyboard.press('Enter');
+  await focused('yomi.17', 'text');
+  await section('熟字訓');
+  assert.deepEqual(await states('blocked'), ['3']);
+
+  await section('読み');
+  const mark = (i: number) => p.locator(`[data-field="yomi.${i}"] .number`);
+  await mark(3).hover();
+  assert(await mark(3).evaluate((el) => {
+    const tip = getComputedStyle(el, '::after');
+    return tip.visibility === 'visible' && parseFloat(tip.left) >= 0;
+  }), 'The flag tooltip runs off the left edge of the editor');
+  await mark(3).click();
+  assert.equal(await mark(3).getAttribute('aria-pressed'), 'true');
+  await p.locator('[data-field="yomi.8"] [name=answer]').click();
+  await p.keyboard.press('Control+b');
+  assert.deepEqual(await states('flagged'), ['4', '9']);
+  await button('元に戻す').click();
+  assert.deepEqual(await states('flagged'), ['4']);
+  await button('やり直す').click();
+  await p.locator('[data-field="yomi.3"]').getByRole('button', { name: '下へ移動' }).click();
+  assert.deepEqual(await states('flagged'), ['5', '9']);
+  await section('文章題');
+  await button('文章Aをあとで見直す').click();
+  assert.equal(await p.locator('.article-tabs .ribbon').count(), 1);
+  await p.reload();
+  await ready(p);
+  assert.deepEqual((await saved(p)).flagged, ['yomi.4', 'yomi.8', 'passages.0']);
+  await p.locator('[name=source]').fill('某「朝の記」');
+  await p.locator('.files-button').click();
+  assert.equal(await p.locator('.draft').count(), 1, 'Flags must not fork the draft');
+  await p.keyboard.press('Escape');
+  await screenshot(p, 'flagged');
+
+  const steps = p.locator('.review-steps');
+  await p.locator('.check-button.later').click();
+  assert.equal(await p.locator('.review-row').count(), 3);
+  await p.locator('.review-target').first().click();
+  await focused('yomi.4', 'text');
+  assert.match(await steps.innerText(), /見直し\s*1 \/ 3[^]*5番/);
+  await button('見直し済みにして次へ').click();
+  await focused('yomi.8', 'text');
+  assert.match(await steps.innerText(), /1 \/ 2/);
+  await steps.locator('.steps-list').click();
+  assert.equal(await button('見直し 2').getAttribute('aria-pressed'), 'true');
+  await p.locator('.review-row').first().getByRole('button', { name: '外す' }).click();
+  assert.equal(await p.locator('.review-row').count(), 1);
+  await p.keyboard.press('Escape');
+  await p.locator('.check-button').first().click();
+  assert.equal(await button('見直し 1').getAttribute('aria-pressed'), 'false');
+  await p.keyboard.press('Escape');
+  await button('PDF出力').click();
+  await p.getByRole('button', { name: /見直す問題が1問残っています/ }).click();
+  assert.equal(await button('見直し 1').getAttribute('aria-pressed'), 'true');
+  await p.keyboard.press('Escape');
+  await p.close();
+  console.log('Question strip, tab counts, next empty field, flags that follow their questions, and their list passed.');
+}
+
+async function resuming(p: Page) {
+  track(p);
+  const paper = structuredClone(referencePaper);
+  paper.passages[0].body = Array.from({ length: 40 }, (_, i) => `第${i + 1}段落。庭に花が咲き、風が吹く。`).join('\n');
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const place = () => p.evaluate(() => {
+    const el = document.activeElement as HTMLTextAreaElement;
+    const view = document.querySelector('.viewport')!;
+    return {
+      heading: document.querySelector('.editor h1')!.textContent, tab: document.querySelector('.editor-tabs [aria-pressed=true]')?.textContent,
+      field: el.closest<HTMLElement>('[data-field]')?.dataset.field, name: el.name, caret: el.selectionStart,
+      scroll: Math.round(document.querySelector('.form-scroll')!.scrollTop), zoom: document.querySelector('.zoom-level')!.textContent,
+      page: document.querySelector('.thumbnails [aria-current]')!.textContent,
+      preview: [Math.round(view.scrollLeft / 4), Math.round(view.scrollTop / 4)],
+    };
+  });
+  const settle = () => p.waitForTimeout(400);
+  const same = async (before: Awaited<ReturnType<typeof place>>, how: string) => {
+    await p.waitForFunction((zoom) => document.querySelector('.zoom-level')!.textContent === zoom, before.zoom);
+    await settle();
+    assert.deepEqual(await place(), before, how);
+  };
+
+  await p.locator('.section-link').filter({ hasText: '対義語' }).click();
+  await p.locator('.editor-tabs button').nth(1).click();
+  const answer = p.locator('[data-field="tairui.items.8"] [name=answer]');
+  await answer.click();
+  await answer.evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 1));
+  await p.locator('.form-scroll').evaluate((el) => el.scrollBy(0, 37));
+  for (const _ of [1, 2, 3]) await button('拡大').click();
+  await answer.focus();
+  await p.locator('.viewport').evaluate((el) => el.scrollTo(410, 130));
+  await settle();
+  const first = await place();
+  assert.deepEqual([first.field, first.caret, first.zoom, first.page], ['tairui.items.8', 1, '175%', '問題 2']);
+  assert(first.scroll > 0 && first.preview[0] > 0);
+  await p.reload();
+  await ready(p);
+  await same(first, 'A reload returns to the same place');
+  await p.keyboard.type('々');
+  assert.equal((await answer.inputValue())[1], '々');
+  await button('元に戻す').click();
+  await answer.evaluate((el: HTMLInputElement) => { el.focus({ preventScroll: true }); el.setSelectionRange(1, 1); });
+  await settle();
+
+  await p.locator('.files-button').click();
+  await button('新規作成').click();
+  await p.waitForFunction(() => document.querySelector('.editor h1')!.textContent === '基本情報');
+  assert.equal((await place()).zoom, '100%');
+  await p.locator('.section-link').filter({ hasText: '書き取り' }).click();
+  await p.locator('[data-field="kaki.12"] textarea').click();
+  await settle();
+  const second = await place();
+  const other = p.locator('.draft > button:first-child:not([aria-current=true])');
+  const swap = async () => {
+    await p.locator('.files-button').click();
+    await other.click();
+    await ready(p);
+  };
+  await swap();
+  await same(first, 'Each draft keeps its own place');
+  await swap();
+  await same(second, 'Each draft keeps its own place');
+  await swap();
+
+  await p.locator('.section-link').filter({ hasText: '文章題' }).click();
+  await p.locator('[name=body]').evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(600, 600); });
+  await p.locator('.form-scroll').evaluate((el) => el.scrollTo(0, 700));
+  await settle();
+  const deep = await place();
+  assert.deepEqual([deep.name, deep.caret], ['body', 600]);
+  assert(deep.scroll > 600);
+  await p.reload();
+  await ready(p);
+  await same(deep, 'A long passage returns to the same line');
+
+  const views = () => p.evaluate(() => Object.keys(localStorage).filter((key) => key.includes(':view:')).length);
+  assert.equal(await views(), 2);
+  await p.locator('.files-button').click();
+  await p.locator('.draft').filter({ has: p.locator('button:not([aria-current=true]):first-child') }).getByRole('button', { name: '模試を削除' }).click();
+  await button('削除').click();
+  assert.equal(await views(), 1);
+  await p.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) => key.includes(':view:'))!;
+    localStorage.setItem(key, '{"position":{"section":"goji","tab":9}}');
+    window.addEventListener('pagehide', () => localStorage.setItem(key, '{"position":{"section":"goji","tab":9}}'));
+  });
+  await p.reload();
+  await ready(p);
+  assert.equal((await place()).heading, '読み', 'An unusable record falls back to the first question');
+  await p.close();
+  console.log('Reloading and switching drafts returns to the question, caret, scroll and zoom of each.');
+}
+
 async function zooming(p: Page) {
   track(p);
   await openReferenceDraft(p);
@@ -1704,6 +1917,7 @@ async function mobile(p: Page) {
   assert.equal(await p.locator('.choice-summary > span').nth(1).innerText(), first);
   for (const width of [320, 360, 390, 768, 930, 1152, 1366]) {
     await p.setViewportSize({ width, height: 740 });
+    assert(await p.locator('.navigator nav').evaluate((el) => el.scrollWidth <= el.clientWidth), `The question strip overflows at ${width}px`);
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow at ${width}px`);
   }
   console.log('Mobile editing, proof navigation, PDF download and responsive bounds passed.');
@@ -1728,6 +1942,8 @@ try {
       [recovery, { viewport: { width: 1280, height: 800 } }],
       [proofreading, desk],
       [grouping, desk],
+      [navigating, desk],
+      [resuming, desk],
       [zooming, desk],
       [resizing, desk],
       [passageEditing, desk],
@@ -1740,6 +1956,7 @@ try {
       for (let next = scenarios.shift(); next; next = scenarios.shift()) {
         const [scenario, options] = next;
         const context = await browser.newContext({ locale: 'ja-JP', ...options });
+        await context.route('*://gc.zgo.at/count.js', (route) => route.abort());
         await scenario(await context.newPage()).catch((e: Error) => failures.push(`${scenario.name}: ${e.stack}`));
         await context.close();
       }

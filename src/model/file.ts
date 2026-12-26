@@ -1,6 +1,7 @@
 import { splitInlineAnswer, splitInlineCorrection } from './edit.ts';
 import { choiceBoxesOf, COUNTS, defaultTitle, emptyPaper, isJun1, MAX_PASSAGES } from './paper.ts';
 import type { Paper, YojiChoice } from './paper.ts';
+import { questionRefs } from './table.ts';
 
 export const MAX_DUMMIES = 10;
 
@@ -82,6 +83,13 @@ function normalise(raw: Record<string, unknown>): Imported {
     const keep = [...new Set(entries.filter((key) => typeof key === 'string'))];
     if (!Array.isArray(raw.confirmed) || keep.length !== entries.length) lost = true;
     if (keep.length) paper.confirmed = keep;
+  }
+  if (raw.flagged !== undefined) {
+    const entries = Array.isArray(raw.flagged) ? raw.flagged : [];
+    const known = new Set(questionRefs(paper));
+    const keep = [...new Set<string>(entries)].filter((ref) => known.has(ref));
+    if (!Array.isArray(raw.flagged) || keep.length !== entries.length) lost = true;
+    if (keep.length) paper.flagged = keep;
   }
   // Native textareas use LF offsets even for a file written on Windows.
   for (const passage of paper.passages) {

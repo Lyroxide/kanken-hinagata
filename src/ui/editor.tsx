@@ -3,19 +3,20 @@ import type { ComponentChildren } from 'preact';
 import { useContext, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { passageCounts } from '../model/answers.ts';
+import type { Problem } from '../model/check.ts';
+import { isFlagged } from '../model/flags.ts';
 import { parseRows } from '../model/paste.ts';
 import { defaultTitle } from '../model/paper.ts';
 import type { Meta, Paper } from '../model/paper.ts';
 import { columnOf, fillRows, tableText } from '../model/table.ts';
-import type { Table } from '../model/table.ts';
 import { BulkDialog } from './bulk.tsx';
 import type { BulkStart } from './bulk.tsx';
-import { IconButton, Notify } from './controls.tsx';
+import { IconButton, Notify, Ribbon } from './controls.tsx';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { PassageEditor, PassageTabs } from './passages.tsx';
-import { Field, Questions, rowRange } from './questions.tsx';
-import { nextPosition, positionLabel, sections, tabsOf } from './sections.ts';
+import { Field, Questions } from './questions.tsx';
+import { nextPosition, positionLabel, questionsAt, rowRange, sections, tableAt, tabsOf } from './sections.ts';
 import type { Change, Focus, Position } from './sections.ts';
 
 const metaLabels: [keyof Meta, string, string?][] = [
@@ -48,12 +49,13 @@ interface Props {
   go: (pos: Position) => void;
   openMenu: () => void;
   onFocus: (field: Focus) => void;
+  problems: Problem[];
   issues: Issues;
   check: () => void;
   children?: ComponentChildren;
 }
 
-export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, issues, check, children }: Props) {
+export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, problems, issues, check, children }: Props) {
   const { section, tab } = position;
   const [bulk, setBulk] = useState<BulkStart | null>(null);
   const notify = useContext(Notify);
@@ -61,9 +63,9 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
   const { title } = sections[section];
   const points = section === 'passages' ? passageCounts(paper).points : sections[section].points;
   const switchTab = (tab: number) => go({ section, tab });
-  const name: Table | null = section === 'meta' || section === 'passages' ? null
-    : section === 'yoji' ? (tab ? 'yojiImi' : 'yojiKaki') : section;
+  const name = tableAt(position);
   const tabs = tabsOf(section, paper);
+  const unfinished = new Set(problems.filter((p) => p.level === 'missing').map((p) => p.ref));
   const passageProps = { tab, paper, change, switchTab, issues };
   return (
     <section class="editor" aria-label="問題編集">
@@ -85,9 +87,15 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
         </div>}
       </header>
       {tabs && <div class="editor-tabs" role="group" aria-label={title}>
-        {tabs.map(([title, range], i) => (
-          <button aria-pressed={i === tab} onClick={() => switchTab(i)}>{title}<span>{range}</span></button>
-        ))}
+        {tabs.map(({ name, range, about }, i) => {
+          const refs = questionsAt({ section, tab: i }, paper);
+          const done = refs.filter((ref) => !unfinished.has(ref)).length;
+          return <button aria-pressed={i === tab} title={range && `${range}番`} onClick={() => switchTab(i)}>
+            {name}{about && <span>{about}</span>}
+            <span class={`tab-count${done === refs.length ? ' complete' : ''}`} aria-label={`${refs.length}問中${done}問入力済み`}>{done}/{refs.length}</span>
+            {refs.some((ref) => isFlagged(paper, ref)) && <Ribbon />}
+          </button>;
+        })}
       </div>}
       {section === 'passages' && <PassageTabs {...passageProps} />}
       {children}
@@ -95,10 +103,10 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
         if (e.target instanceof HTMLElement) {
           const field = e.target.closest<HTMLElement>('[data-field]')?.dataset.field;
           const answer = e.target.dataset.answer;
-          if (field) onFocus({ ref: field, answer: answer === undefined ? undefined : Number(answer) });
+          if (field) onFocus({ ref: field, field: e.target.getAttribute('name') ?? undefined, answer: answer === undefined ? undefined : Number(answer) });
         }
       }} onKeyDown={(e) => {
-        if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
+        if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
         if (e.target.closest('dialog')) return;
         const fields = [...e.currentTarget.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement>('input, textarea, .next-section')];
         const next = fields[fields.indexOf(e.target) + 1];

@@ -4,36 +4,30 @@ import type { TargetedMouseEvent } from 'preact';
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
-import { remapConfirmed } from '../model/confirm.ts';
 import { splitInlineAnswer, splitInlineCorrection } from '../model/edit.ts';
 import { MAX_DUMMIES } from '../model/file.ts';
+import { isFlagged, toggleFlag } from '../model/flags.ts';
 import { homophones, includes, lengthOf } from '../model/homophones.ts';
 import type { Run } from '../model/homophones.ts';
 import { kanjiIn } from '../model/kanji.ts';
 import { BLANK } from '../model/markup.ts';
 import { hasChoices } from '../model/paper.ts';
 import type { Half, Paper, YojiChoice } from '../model/paper.ts';
-import { moveRows, swapAdjacentRuns } from '../model/rows.ts';
-import { rowRef, rowsOf } from '../model/table.ts';
+import { moveRows, remapNotes, swapAdjacentRuns } from '../model/rows.ts';
+import { rowRef } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 import { ChoiceTools } from './choice-order.tsx';
-import { Dialog, IconButton, Notify, Segments } from './controls.tsx';
+import { Dialog, IconButton, Notify, Segments, withKeys } from './controls.tsx';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { MarkedField, ProseField } from './marked-field.tsx';
-import { tabSplit } from './sections.ts';
+import { rowRange } from './sections.ts';
 import type { Change } from './sections.ts';
 
 interface Props {
   name: Table;
   paper: Paper;
   change: Change;
-}
-
-export function rowRange(name: Table, tab: number, paper: Paper) {
-  const length = rowsOf(paper, name).length;
-  const split = tabSplit(name, paper);
-  return { from: tab && split ? split : 0, to: !tab && split ? split : length };
 }
 
 interface FieldProps {
@@ -281,7 +275,7 @@ function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
                 p[name]!.dummies.splice(i, 1);
                 const move = (n: number) => n === i ? -1 : n > i ? n - 1 : n;
                 remapChoices(p, name, 'dummies', move);
-                remapConfirmed(p, `${name}.dummies`, move);
+                remapNotes(p, `${name}.dummies`, move);
               })}><X /></IconButton>}
             </div>
             <Warnings problems={issues.get(ref)} />
@@ -352,6 +346,8 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
         const ref = rowRef(name, i);
         const warnings = issues.get(ref);
         const group = groupAt(i);
+        const label = name === 'onkun' ? 'アイウエオ'[i] : `${i + 1}番`;
+        const flagged = isFlagged(paper, ref);
         return <Fragment key={ref}>
           {name === 'yojiKaki' && i % 5 === 0 && <h3 class="half-heading">
             {i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span><b aria-hidden="true">{i ? '〇〇□□' : '□□〇〇'}</b>
@@ -368,7 +364,10 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
           <div class="question-row" data-field={ref} role="group" aria-label={`${i + 1}番`}>
             {group && <span class={`homophone${group.end === i ? ' last' : ''}`} />}
             <div class="number-col">
-              <span class="number">{name === 'onkun' ? 'アイウエオ'[i] : i + 1}</span>
+              <button type="button" class="number" aria-pressed={flagged} aria-label={`${label}をあとで見直す`}
+                data-tip={withKeys(flagged ? '見直しの印を外す' : 'あとで見直す', 'Ctrl+B')} onClick={() => change((p) => toggleFlag(p, ref))}>
+                {name === 'onkun' ? label : i + 1}
+              </button>
               <div class="move-tools">
                 {arrow(questionAt(i), -1, '上へ移動')}
                 {arrow(questionAt(i), 1, '下へ移動')}

@@ -123,6 +123,7 @@ export interface Paper {
   kyotsu?: ChoiceGroup<KyotsuItem>;
   goji?: GojiItem[];
   confirmed?: ConfirmKey[];
+  flagged?: string[];
 }
 
 export interface Jun1Paper extends Paper {

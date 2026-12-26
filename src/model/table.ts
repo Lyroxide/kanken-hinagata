@@ -51,6 +51,11 @@ export function dummiesOf(paper: Paper, name: Table): (string | YojiChoice)[] {
 export const rowRef = (name: Table, i: number) =>
   hasChoices(name) ? `${name}.items.${i}` : `${name}.${i}`;
 
+export const questionRefs = (paper: Paper, names = tables) => [
+  ...names.flatMap((name) => rowsOf(paper, name).map((_, i) => rowRef(name, i))),
+  ...paper.passages.map((_, i) => `passages.${i}`),
+];
+
 export function cellsOf(paper: Paper, name: Table, from: number, to: number): string[][] {
   return rowsOf(paper, name).slice(from, to).map((row) => columnsOf(name, row)
     .map(([field, value]) => field === 'half' ? (value === 'first' ? '前半' : '後半') : value));

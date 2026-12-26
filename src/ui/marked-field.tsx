@@ -293,7 +293,7 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
           {...marks && { onKeyUp: enterMark, onClick: enterMark, onMouseMove: pointAtMark, onMouseLeave: () => marks.point(null) }}
           onKeyDown={(e) => {
             if (e.isComposing || e.keyCode === 229 || composing.current) return;
-            if (!passage && e.key === 'Enter') {
+            if (!passage && e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
               e.preventDefault();
               area.current?.closest('[data-field]')?.querySelector<HTMLElement>(name && NEXT[name] ? `[name="${NEXT[name]}"]` : 'input')?.focus();
             }

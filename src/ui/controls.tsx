@@ -16,6 +16,8 @@ export function IconButton({ label, keys, children, class: name = '', ...props }
     {...props}>{children}</button>;
 }
 
+export const Ribbon = () => <i class="ribbon" role="img" aria-label="あとで見直す問題あり" />;
+
 interface DialogProps {
   title: string;
   onClose: () => void;

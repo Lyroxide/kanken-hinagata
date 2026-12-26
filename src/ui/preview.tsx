@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { PAGE_HEIGHT, PAGE_WIDTH } from '../layout/display.ts';
 import type { PaperSize } from '../render/pdf.ts';
 import { IconButton } from './controls.tsx';
+import type { Point } from './last-view.ts';
 import { passageType, READABLE_POINTS } from './proof.ts';
 import type { ProofState } from './proof.ts';
 import type { Focus } from './sections.ts';
@@ -13,14 +14,12 @@ const zoomSteps = [75, 100, 125, 150, 175, 200, 250, 300, 400];
 const DOUBLE_CLICK_ZOOM = 200;
 const DOUBLE_CLICK_MS = 250;
 
-interface Point {
-  x: number;
-  y: number;
-}
-
 interface Props extends ProofState {
   page: number;
   setPage: (page: number) => void;
+  zoom: number;
+  setZoom: (next: (zoom: number) => number) => void;
+  centre?: Point;
   selected: Focus | null;
   jump: (ref: string, answer?: number) => void;
   size: PaperSize;
@@ -29,13 +28,13 @@ interface Props extends ProofState {
   expand: (expanded: boolean) => void;
 }
 
-export function Preview({ proof, error, retry, ready, page, setPage, selected, jump, size, setSize, expanded, expand }: Props) {
+export function Preview({ proof, error, retry, ready, page, setPage, zoom, setZoom, centre, selected, jump, size, setSize, expanded, expand }: Props) {
   const view = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(0);
-  const [pct, setPct] = useState(100);
-  const width = fit * pct / 100;
+  const width = fit * zoom / 100;
   const sheet = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ pageFraction: Point; viewportPixel: Point } | null>(null);
+  const restored = useRef<Point>(undefined);
   const jumping = useRef<ReturnType<typeof setTimeout>>(undefined);
   const type = passageType(proof, size);
   const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
@@ -67,6 +66,11 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
   }, []);
   useLayoutEffect(() => {
     const el = view.current!;
+    if (!width) return;
+    if (centre && centre !== restored.current) {
+      anchor.current = { pageFraction: centre, viewportPixel: { x: el.offsetWidth / 2, y: el.offsetHeight / 2 } };
+    }
+    restored.current = centre;
     if (anchor.current && sheet.current) {
       const { pageFraction, viewportPixel } = anchor.current;
       const frame = el.getBoundingClientRect();
@@ -78,19 +82,19 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
       el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
     }
     anchor.current = null;
-  }, [page, width]);
+  }, [page, width, centre]);
   useEffect(() => {
-    if (!selected || pct <= 100) return;
+    if (!selected || zoom <= 100) return;
     const target = view.current?.querySelector('.selected');
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected, page]);
-  const zoomTo = (next: (pct: number) => number, pointer?: Point) => {
+  const zoomTo = (next: (zoom: number) => number, pointer?: Point) => {
     if (!sheet.current) return;
     const frame = view.current!.getBoundingClientRect();
-    const target = pct <= 100 ? sheet.current.querySelector('.selected')?.getBoundingClientRect() : undefined;
+    const target = zoom <= 100 ? sheet.current.querySelector('.selected')?.getBoundingClientRect() : undefined;
     const middle = target ?? frame;
     hold(pointer ?? { x: middle.left + middle.width / 2, y: middle.top + middle.height / 2 });
-    setPct((now) => Math.min(zoomSteps.at(-1)!, Math.max(zoomSteps[0], next(now))));
+    setZoom((now) => Math.min(zoomSteps.at(-1)!, Math.max(zoomSteps[0], next(now))));
   };
   const zoomIn = () => zoomTo((now) => zoomSteps.find((step) => step > now + 0.5) ?? now);
   const zoomOut = () => zoomTo((now) => zoomSteps.findLast((step) => step < now - 0.5) ?? now);
@@ -125,9 +129,9 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
           本文 {type.points} pt{type.small && <CircleAlert aria-label="文字が小さくなります" />}
         </span>}
         <div class="zoom">
-          <IconButton label="縮小" keys="-" disabled={pct <= zoomSteps[0]} onClick={zoomOut}><Minus /></IconButton>
-          <button class="zoom-level" aria-label="全体を表示" data-tip="全体を表示（0）" onClick={showAll}>{Math.round(pct)}%</button>
-          <IconButton label="拡大" keys="+" disabled={pct >= zoomSteps.at(-1)!} onClick={zoomIn}><Plus /></IconButton>
+          <IconButton label="縮小" keys="-" disabled={zoom <= zoomSteps[0]} onClick={zoomOut}><Minus /></IconButton>
+          <button class="zoom-level" aria-label="全体を表示" data-tip="全体を表示（0）" onClick={showAll}>{Math.round(zoom)}%</button>
+          <IconButton label="拡大" keys="+" disabled={zoom >= zoomSteps.at(-1)!} onClick={zoomIn}><Plus /></IconButton>
         </div>
         <span class="divider" />
         <IconButton label={expanded ? '編集画面に戻る' : 'プレビューを広げる'} class="expand" onClick={() => expand(!expanded)}>
@@ -137,7 +141,7 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
       <div class="viewport" ref={view} aria-busy={!ready}
         onPointerDown={(e) => {
           drag.current = null;
-          if (pct > 100 && e.pointerType === 'mouse' && e.button === 0) {
+          if (zoom > 100 && e.pointerType === 'mouse' && e.button === 0) {
             drag.current = { x: e.clientX, y: e.clientY, left: e.currentTarget.scrollLeft, top: e.currentTarget.scrollTop, moved: false };
           }
         }}
@@ -177,7 +181,7 @@ export function Preview({ proof, error, retry, ready, page, setPage, selected, j
           <p>{error}</p><button class="button" onClick={retry}><RefreshCw /><span class="label">再読み込み</span></button>
         </div> : (
           <div class="page-center" style={{ minWidth: `${width}px`, minHeight: `${width / ratio}px` }}>
-            <div ref={sheet} class={`paper${pct > 100 ? ' magnified' : ''}`} style={{ width: `${width}px` }}>
+            <div ref={sheet} class={`paper${zoom > 100 ? ' magnified' : ''}`} style={{ width: `${width}px` }}>
               {proof ? <>
                 <img src={proof.urls[page]} alt={names[page]} draggable={false} />
                 {proof.pages[page].items.filter((item) => item.kind === 'hit').map((item) =>

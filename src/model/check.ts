@@ -22,8 +22,9 @@ export const sectionFor = (ref: string): Section => ref.startsWith('yoji') ? 'yo
 export interface Problem {
   /** The field it is about, as in HitItem: a path into the paper, counting from 0. */
   ref: string;
+  answer?: number;
   section: Section;
-  level: 'missing' | 'warning';
+  level: 'missing' | 'warning' | 'flagged';
   blocksPrint?: true;
   kanji?: KanjiIssue;
   overlap?: Overlap;
@@ -55,34 +56,40 @@ class Report {
   readonly ref: string;
   readonly who: string;
   readonly subject: string;
+  readonly answer?: number;
 
-  constructor(problems: Problem[], section: Section, ref: string, who: string, subject: string) {
+  constructor(problems: Problem[], section: Section, ref: string, who: string, subject: string, answer?: number) {
     this.problems = problems;
     this.section = section;
     this.ref = ref;
     this.who = who;
     this.subject = subject;
+    this.answer = answer;
+  }
+
+  get place() {
+    return { ref: this.ref, section: this.section, ...this.answer !== undefined && { answer: this.answer } };
   }
 
   missing(message: string) {
-    this.problems.push({ ref: this.ref, section: this.section, level: 'missing', message: this.who + message });
+    this.problems.push({ ...this.place, level: 'missing', message: this.who + message });
   }
 
   warn(message: string) {
     this.problems.push({
-      ref: this.ref, section: this.section, level: 'warning', message: this.who + message,
+      ...this.place, level: 'warning', message: this.who + message,
       confirmKey: confirmKey(this.ref, this.subject + message),
     });
   }
 
   block(message: string) {
-    this.problems.push({ ref: this.ref, section: this.section, level: 'warning', blocksPrint: true, message: this.who + message });
+    this.problems.push({ ...this.place, level: 'warning', blocksPrint: true, message: this.who + message });
   }
 
   spelling(kanji: KanjiIssue, who: string) {
     const message = kanjiMessage(kanji);
     this.problems.push({
-      ref: this.ref, section: this.section, level: 'warning', kanji, message: who + message,
+      ...this.place, level: 'warning', kanji, message: who + message,
       confirmKey: confirmKey(this.ref, `${kanji.field} ${message}`),
     });
   }
@@ -121,7 +128,7 @@ class Report {
 
 export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   const problems: Problem[] = [];
-  const at: At = (section, ref, who = '', subject = '') => new Report(problems, section, ref, who, subject);
+  const at: At = (section, ref, who = '', subject = '', answer) => new Report(problems, section, ref, who, subject, answer);
 
   const questions = (section: 'yomi' | 'kaki' | 'koji' | 'hyogai', style: MarkStyle) =>
     paper[section]?.forEach((question, i) => checkQuestion(at(section, `${section}.${i}`, `${i + 1}番`), question, style));
@@ -235,7 +242,7 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   return problems;
 }
 
-type At = (section: Section, ref: string, who?: string, subject?: string) => Report;
+type At = (section: Section, ref: string, who?: string, subject?: string, answer?: number) => Report;
 
 const standardKanji = (text: string) => Array.from(kanjiIn(text), (m) => standardForm(m[0]));
 
@@ -309,14 +316,14 @@ function checkPassages(paper: Paper, problems: Problem[], at: At) {
     if (!body.trim()) return report.missing(source.trim() ? 'の本文がありません' : 'がまだ空欄です。使わないときは削除してください');
     checkDelimiters(report, body);
     if (!source.trim()) report.warn('に出典（作者と作品名）がありません');
-    for (const mark of marks.filter((m) => m.passage === i)) {
+    marks.filter((m) => m.passage === i).forEach((mark, n) => {
       const number = mark.style === 'kaki' ? `書き取り${mark.number}` : `読み${kanaNumbers[mark.number - 1] ?? mark.number}`;
-      const question = at('passages', ref, `${who}の${number}「${mark.text}」`, `「${mark.text}」`);
+      const question = at('passages', ref, `${who}の${number}「${mark.text}」`, `「${mark.text}」`, n);
       if (!filled(mark.answer)) question.missing('の答えがありません');
       else if (mark.style === 'yomi') question.hiragana('答え', mark.answer);
       else question.kanji('答え', mark.answer);
       if (mark.style === 'kaki' && !KATAKANA.test(mark.text)) question.warn('がカタカナではありません');
-    }
+    });
   });
   if (!passages.some(({ body }) => body.trim())) return;
   const count = (style: MarkStyle, name: string, wanted: number) => {

@@ -1,12 +1,13 @@
 import {
-  Check, CircleAlert, CircleCheck, CircleQuestionMark, CircleX, Download, Eye, FilePenLine, ListChecks, PanelLeft,
+  Bookmark, Check, CircleAlert, CircleCheck, CircleQuestionMark, CircleX, Download, Eye, FilePenLine, ListChecks, PanelLeft,
   Pencil, Redo2, Search, Settings2, Undo2, X,
 } from 'lucide-preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedRefs } from '../model/changes.ts';
 import { placesOf, progress, sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
 import { setConfirmed, unconfirmed } from '../model/confirm.ts';
+import { toggleFlag } from '../model/flags.ts';
 import { gatherHomophones, lengthOf, moveGroupsToEnd } from '../model/homophones.ts';
 import type { Misplaced } from '../model/homophones.ts';
 import { levelName, levelOf } from '../model/paper.ts';
@@ -16,19 +17,23 @@ import { sameData } from '../model/sharing.ts';
 import { convertVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
 import type { PaperSize } from '../render/pdf.ts';
-import { Dialog, IconButton, Notify, withKeys } from './controls.tsx';
+import { Dialog, IconButton, Notify, Ribbon, withKeys } from './controls.tsx';
 import { Editor } from './editor.tsx';
 import { ExportDialog, Files, saveFile } from './files.tsx';
+import { gapsOf, nextGap } from './gaps.ts';
+import type { Field } from './gaps.ts';
 import { Guide } from './guide.tsx';
 import { AskToConvert, ConfirmIssue, issuesByRef, JumpToPlace, RegroupHomophones, selectField } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
+import { restoreView, useLastView, viewOf } from './last-view.ts';
+import { Navigator } from './navigator.tsx';
 import { Preview } from './preview.tsx';
 import { problemsOf, useProof } from './proof.ts';
 import { Resizer } from './resizer.tsx';
-import { Review, reviewStart, ReviewSteps } from './review.tsx';
+import { flaggedQuestions, Review, reviewStart, ReviewSteps } from './review.tsx';
 import type { ReviewPlace, Visit } from './review.tsx';
 import { SearchDialog } from './search.tsx';
-import { firstPosition, isShown, locate, numerals, pageFor, PaperLevel, placeLabel, sections, sectionsOf } from './sections.ts';
+import { isShown, locate, numerals, pageFor, PaperLevel, placeLabel, questionsIn, sections, sectionsOf } from './sections.ts';
 import type { Focus, Position } from './sections.ts';
 import { ThemeToggle } from './theme.tsx';
 import { VariantDialog } from './variants.tsx';
@@ -37,16 +42,19 @@ import { useWorkspace } from './workspace.ts';
 type Modal = 'check' | 'export' | 'guide' | 'search' | { title: string; messages: string[] } | { asked?: Variant };
 
 function sameContent(a: Paper, b: Paper) {
-  return a === b || sameData({ ...a, confirmed: undefined }, { ...b, confirmed: undefined });
+  const content = (paper: Paper) => ({ ...paper, confirmed: undefined, flagged: undefined });
+  return a === b || sameData(content(a), content(b));
 }
 
 export function App() {
   const workspace = useWorkspace();
   const { paper, change, undo, redo, saved } = workspace;
   const state = useProof(paper);
-  const [position, setPosition] = useState<Position>(() => firstPosition(paper));
-  const [page, setPage] = useState(() => pageFor(position.section, paper));
-  const [selected, setSelected] = useState<Focus | null>(null);
+  const [resumed, setResumed] = useState(() => viewOf(paper, workspace.id));
+  const [position, setPosition] = useState(resumed.position);
+  const [page, setPage] = useState(resumed.page);
+  const [zoom, setZoom] = useState(resumed.zoom);
+  const [selected, setSelected] = useState<Focus | null>(resumed.focus ?? null);
   const [modal, setModal] = useState<Modal | null>(null);
   const [size, setSize] = useState<PaperSize>('B4');
   const [menu, setMenu] = useState(false);
@@ -63,14 +71,27 @@ export function App() {
   const warned = new Set([...issues.keys()].map(sectionFor));
   const blocked = new Set(problems.filter((p) => p.blocksPrint).map((p) => p.section));
   const counts = useMemo(() => progress(paper, problems), [paper, problems]);
+  const flagged = useMemo(() => flaggedQuestions(paper), [paper]);
+  const flaggedSections = new Set(flagged.map((p) => p.section));
   const sectionKeys = sectionsOf(paper);
   const done = sectionKeys.reduce((n, name) => n + counts[name].done, 0);
   const total = sectionKeys.reduce((n, name) => n + counts[name].total, 0);
   const level = levelName(paper);
   const title = paper.meta.title || '無題の模試';
   const active = position.section === 'passages' ? { ...position, tab: Math.min(position.tab, paper.passages.length - 1) } : position;
+  const gaps = useMemo(() => gapsOf(paper, problems), [paper, problems]);
+  const gap = useMemo(() => nextGap(paper, gaps, active, selected), [paper, gaps, active.section, active.tab, selected]);
+  useLastView(workspace.id, { position: active, page, zoom }, selected);
   const close = () => setModal(null);
-  const check = () => setModal('check');
+  const openList = () => setModal('check');
+  const check = () => {
+    if (review.filter === 'flagged') setReview((place) => ({ ...place, filter: 'all', scroll: 0 }));
+    openList();
+  };
+  const checkFlagged = () => {
+    setReview((place) => ({ ...place, filter: 'flagged', scroll: 0 }));
+    openList();
+  };
   const notify = (message: string) => setToast({ message });
 
   const go = (pos: Position) => {
@@ -100,6 +121,16 @@ export function App() {
       input?.focus({ preventScroll: true });
       cell?.select();
     });
+  };
+  const fill = ({ ref, field }: Field) => jump(ref, undefined, { field, start: 0, end: 0 });
+  const fillNext = () => {
+    if (gap) fill(gap);
+    else notify('未入力の項目はありません。');
+  };
+  const flag = (ref: string) => change((p) => toggleFlag(p, ref));
+  const flagSelected = () => {
+    if (selected && questionsIn(paper).includes(selected.ref)) flag(selected.ref);
+    else notify('見直す問題の入力欄を選んでください。');
   };
   const focus = (field: Focus) => {
     setSelected(field);
@@ -134,13 +165,18 @@ export function App() {
     setModal('search');
   };
 
+  const resume = () => {
+    restoreView(resumed);
+    setPage(resumed.page);
+  };
+  useLayoutEffect(resume, [resumed]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 3500);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => { document.title = `${title} | 漢検${level} 模試メーカー`; }, [title, level]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const command = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]') || e.isComposing) return;
       if (e.key === 'Escape') {
@@ -154,6 +190,8 @@ export function App() {
         case 'z': e.preventDefault(); if (e.shiftKey) goForward(); else goBack(); break;
         case 'y': e.preventDefault(); goForward(); break;
         case 'p': e.preventDefault(); setModal('export'); break;
+        case 'b': if (!e.shiftKey) { e.preventDefault(); flagSelected(); } break;
+        case 'enter': e.preventDefault(); fillNext(); break;
         case 'k': case 'f': if (!e.shiftKey) { e.preventDefault(); search(); } break;
       }
     };
@@ -208,10 +246,12 @@ export function App() {
             <IconButton label="やり直す" keys="Ctrl+Shift+Z" onClick={goForward} disabled={!workspace.canRedo}><Redo2 /></IconButton>
           </div>
           <span class="divider" />
-          <Files workspace={workspace} loaded={(loadedPaper) => {
-            const pos = firstPosition(loadedPaper);
-            go(pos);
-            setPage(pageFor(pos.section, loadedPaper));
+          <Files workspace={workspace} loaded={(loadedPaper, id) => {
+            const view = viewOf(loadedPaper, id);
+            go(view.position);
+            setSelected(view.focus ?? null);
+            setZoom(view.zoom);
+            setResumed(view);
             setReview(reviewStart);
           }} report={(title, messages) => setModal({ title, messages })} />
           <button class="button primary export-button" aria-label="PDF出力" title={withKeys('PDF出力', 'Ctrl+P')} onClick={() => setModal('export')}><Download /><span class="label">PDF出力</span></button>
@@ -238,7 +278,7 @@ export function App() {
               return (
                 <button class="section-link" key={name} onClick={() => navigate(name)}
                   aria-current={name === active.section ? 'page' : undefined}>
-                  <span class="numeral">{numerals[i]}</span>{sections[name].title}
+                  <span class="numeral">{numerals[i]}{flaggedSections.has(name) && <Ribbon />}</span>{sections[name].title}
                   <span class="completion" title={state}>
                     {complete ? <Check /> : blocked.has(name) ? <CircleX class="blocked" />
                       : (warning || !left) && <CircleAlert class="warning" />}
@@ -255,15 +295,19 @@ export function App() {
               <ListChecks /><span class="label">入力チェック</span>
               {problems.length > 0 ? <small class={blocked.size ? 'blocked' : ''}>{problems.length}</small> : <CircleCheck class="complete" />}
             </button>
+            {flagged.length > 0 && <button onClick={checkFlagged} class="check-button later">
+              <Bookmark /><span class="label">あとで見直す</span><small>{flagged.length}</small>
+            </button>}
           </div>
         </aside>
         <Editor key={workspace.editorKey} paper={paper} change={change} position={active} go={go}
-          openMenu={() => setMenu(true)} onFocus={focus} issues={issues} fonts={state.proof?.fonts} check={check}>
-          <ReviewSteps allProblems={lastProofProblems} paper={paper} place={review} visit={visit} open={check}
+          openMenu={() => setMenu(true)} onFocus={focus} problems={problems} issues={issues} fonts={state.proof?.fonts} check={check}>
+          <Navigator {...{ paper, position: active, selected, problems, issues, gaps, next: gap, jump, fill }} />
+          <ReviewSteps allProblems={[...lastProofProblems, ...flagged]} paper={paper} place={review} visit={visit} open={openList} unflag={flag}
             close={() => setReview((place) => ({ ...place, current: null }))} />
         </Editor>
         <Resizer />
-        <Preview {...{ ...state, page, setPage, selected, jump, size, setSize, expanded, expand }} />
+        <Preview {...{ ...state, page, setPage, zoom, setZoom, centre: resumed.centre, selected, jump, size, setSize, expanded, expand }} />
       </main>
       <nav class="mobile-nav" aria-label="表示切替">
         <button onClick={() => setMenu(true)}><PanelLeft /><span class="label">大問</span></button>
@@ -274,12 +318,12 @@ export function App() {
       {modal === 'guide' && <Guide close={close} />}
       {modal === 'search' && <SearchDialog paper={paper} initial={query.current} jump={(ref, range) => jump(ref, undefined, range)}
         close={(text) => { query.current = text; close(); }} />}
-      {modal === 'check' && <Review allProblems={allProblems} paper={paper} place={review} setPlace={setReview} visit={visit} close={close}
+      {modal === 'check' && <Review allProblems={[...allProblems, ...flagged]} unflag={flag} paper={paper} place={review} setPlace={setReview} visit={visit} close={close}
         convert={() => setModal({})} />}
       {modal === 'export' && <ExportDialog {...{ ...state, size, setSize, close }} unconfirmedProblems={problems} check={() => {
         if (blocked.size) setReview((place) => ({ ...place, filter: 'all', scroll: 0 }));
         check();
-      }} />}
+      }} flagged={flagged.length} checkFlagged={checkFlagged} />}
       {modal && typeof modal === 'object' && ('messages' in modal ? <Dialog title={modal.title} onClose={close}>
         <ul class="messages">{modal.messages.map((message) => <li>{message}</li>)}</ul>
       </Dialog> : <VariantDialog problems={problems} preselected={modal.asked} close={close} apply={convert} />)}

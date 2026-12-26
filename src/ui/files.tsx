@@ -1,6 +1,6 @@
 import { zipSync } from 'fflate';
 import {
-  Archive, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Download, FileDown, FilePlus2,
+  Archive, Bookmark, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Download, FileDown, FilePlus2,
   FileText, FolderOpen, LoaderCircle, NotebookText, ShieldCheck, Trash2, Upload,
 } from 'lucide-preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
@@ -23,7 +23,7 @@ const modified = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'nume
 
 interface FilesProps {
   workspace: Workspace;
-  loaded: (paper: Paper) => void;
+  loaded: (paper: Paper, id?: string) => void;
   report: (title: string, messages: string[]) => void;
 }
 
@@ -169,7 +169,7 @@ export function Files({ workspace, loaded, report }: FilesProps) {
               <div class="draft" key={draft.id}>
                 <button aria-current={draft.id === id} title={draft.title} onClick={() => switchTo(() => {
                   try {
-                    loaded(open(draft.id));
+                    loaded(open(draft.id), draft.id);
                   } catch { report('読み込みエラー', ['保存した模試を開けませんでした。']); }
                 })}>{draft.id === id ? <Check /> : <FileText />}<span class="draft-title">{draft.title}</span>
                   <span class="draft-info">
@@ -191,7 +191,7 @@ export function Files({ workspace, loaded, report }: FilesProps) {
             const removed = remove(deleting);
             if (removed.result === 'refused') report('削除を取り消しました', ['別のタブで模試が変更または削除されました。']);
             if (removed.result !== 'replaced') return;
-            loaded(removed.paper);
+            loaded(removed.paper, removed.id);
             notify(`「${removed.paper.meta.title || '無題の模試'}」を開きました。`);
           } catch { report('削除できませんでした', ['保存先を確認してください。']); }
         }}>「{deleting.title}」をこのブラウザから削除します。{deleting.id === id && '編集中の模試です。削除すると、ほかの模試か白紙の模試に切り替わります。'}</Confirm>}
@@ -207,11 +207,13 @@ interface ExportProps extends ProofState {
   setSize: (size: PaperSize) => void;
   close: () => void;
   check: () => void;
+  flagged: number;
+  checkFlagged: () => void;
 }
 
 type Output = 'questions' | 'answers' | 'both';
 
-export function ExportDialog({ size, setSize, unconfirmedProblems, proof, error, retry, ready, close, check }: ExportProps) {
+export function ExportDialog({ size, setSize, unconfirmedProblems, proof, error, retry, ready, close, check, flagged, checkFlagged }: ExportProps) {
   const [busy, setBusy] = useState<Output | null>(null);
   const [failed, setFailed] = useState('');
   const blocked = unconfirmedProblems.some((p) => p.blocksPrint);
@@ -262,6 +264,9 @@ export function ExportDialog({ size, setSize, unconfirmedProblems, proof, error,
             </>}</span>
             <ChevronRight />
           </button>}
+        {flagged > 0 && <button class="review-message later" onClick={checkFlagged}>
+          <Bookmark /><span>あとで見直す問題が{flagged}問残っています</span><ChevronRight />
+        </button>}
         <div class="export-options">
           {(['questions', 'answers'] as const).map((kind, i) => (
             <button disabled={disabled} onClick={() => void exportFile(kind)}>

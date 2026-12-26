@@ -5,7 +5,7 @@ import type { Section } from '../model/check.ts';
 import { fieldName } from '../model/kanji.ts';
 import { isJun1, levelOf, mainKakiCount } from '../model/paper.ts';
 import type { Level, Paper } from '../model/paper.ts';
-import { rowRef, rowsOf } from '../model/table.ts';
+import { questionRefs, rowRef, rowsOf } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 
 export const sections = {
@@ -40,6 +40,7 @@ export interface Position {
 
 export interface Focus {
   ref: string;
+  field?: string;
   answer?: number;
 }
 
@@ -65,8 +66,25 @@ export function isShown(ref: string, position: Position, paper: Paper) {
   return section === position.section && (tab === position.tab || (tabsShareChoices(section) && !ref.includes('items')));
 }
 
-const tablesIn = (section: Section): Table[] =>
+export const tablesIn = (section: Section): Table[] =>
   section === 'yoji' ? ['yojiKaki', 'yojiImi'] : section === 'meta' || section === 'passages' ? [] : [section];
+
+export const tableAt = ({ section, tab }: Position): Table | undefined => tablesIn(section)[section === 'yoji' ? tab : 0];
+
+export function rowRange(name: Table, tab: number, paper: Paper) {
+  const length = rowsOf(paper, name).length;
+  const split = tabSplit(name, paper);
+  return { from: tab && split ? split : 0, to: !tab && split ? split : length };
+}
+
+export function questionsAt(position: Position, paper: Paper): string[] {
+  const name = tableAt(position);
+  if (!name) return [];
+  const { from, to } = rowRange(name, position.tab, paper);
+  return Array.from({ length: to - from }, (_, i) => rowRef(name, from + i));
+}
+
+export const questionsIn = (paper: Paper) => questionRefs(paper, sectionsOf(paper).flatMap(tablesIn));
 
 export function firstPosition(paper: Paper): Position {
   for (const table of sectionsOf(paper).flatMap(tablesIn)) {
@@ -80,15 +98,24 @@ export function firstPosition(paper: Paper): Position {
 
 export type Change = (edit: (paper: Paper) => void, field?: string) => void;
 
-const tabLabels: Partial<Record<Section, [string, string][]>> = {
-  yomi: [['音読み', '1〜20'], ['訓読み', '21〜30']],
-  kaki: [['書き取り', '1〜18'], ['国字', '19・20']],
-  yoji: [['問1', '書き取り'], ['問2', '意味と読み']],
-  tairui: [['対義語', '1〜5'], ['類義語', '6〜10']],
+interface Tab {
+  name: string;
+  range?: string;
+  about?: string;
+}
+
+const tabLabels: Partial<Record<Section, Tab[]>> = {
+  yomi: [{ name: '音読み', range: '1〜20' }, { name: '訓読み', range: '21〜30' }],
+  kaki: [{ name: '書き取り', range: '1〜18' }, { name: '国字', range: '19・20' }],
+  yoji: [{ name: '問1', about: '書き取り' }, { name: '問2', about: '意味と読み' }],
+  tairui: [{ name: '対義語', range: '1〜5' }, { name: '類義語', range: '6〜10' }],
 };
 
 export const tabsOf = (section: Section, paper: Paper) =>
   section === 'kaki' && isJun1(paper) ? undefined : tabLabels[section];
+
+export const tabCount = (section: Section, paper: Paper) =>
+  section === 'passages' ? paper.passages.length : tabsOf(section, paper)?.length ?? 1;
 
 export function fieldLabel(ref: string) {
   const [name, kind, index] = ref.split('.');
@@ -108,8 +135,7 @@ export function placeLabel(ref: string) {
 }
 
 export function nextPosition({ section, tab }: Position, paper: Paper): Position | undefined {
-  const tabs = section === 'passages' ? paper.passages.length : tabsOf(section, paper)?.length ?? 1;
-  if (tab + 1 < tabs) return { section, tab: tab + 1 };
+  if (tab + 1 < tabCount(section, paper)) return { section, tab: tab + 1 };
   const order: Section[] = ['meta', ...sectionsOf(paper)];
   const next = order[order.indexOf(section) + 1];
   return next && { section: next, tab: 0 };
@@ -117,7 +143,8 @@ export function nextPosition({ section, tab }: Position, paper: Paper): Position
 
 export function positionLabel({ section, tab }: Position, paper: Paper) {
   if (section === 'passages') return fieldLabel(`passages.${tab}`);
-  const [name, range] = tabsOf(section, paper)?.[tab] ?? [];
-  if (!name) return sections[section].title;
-  return section === 'yoji' ? `${sections[section].title} ${name}` : `${name}（${range}）`;
+  const { title } = sections[section];
+  const { name, range } = tabsOf(section, paper)?.[tab] ?? {};
+  if (!name) return title;
+  return range ? `${name}（${range}）` : `${title} ${name}`;
 }

@@ -21,7 +21,7 @@ function session(opened: Draft): Session {
 }
 
 type Status = 'saved' | 'changed' | 'failed';
-type Removal = { result: 'refused' | 'removed' } | { result: 'replaced'; paper: Paper };
+type Removal = { result: 'refused' | 'removed' } | { result: 'replaced'; paper: Paper; id: string };
 
 export function useWorkspace() {
   const [state, set] = useState(() => session(initialDraft()));
@@ -105,7 +105,7 @@ export function useWorkspace() {
     const [latest] = listDrafts();
     const other = (latest && readDraft(latest.id)) ?? newDraft(emptyPaper(levelOf(paper)));
     set(session(other));
-    return { result: 'replaced', paper: other.paper };
+    return { result: 'replaced', paper: other.paper, id: other.id };
   };
 
   return {

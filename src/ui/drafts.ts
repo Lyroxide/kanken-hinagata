@@ -10,6 +10,7 @@ export const prefix = `moshi-v1:${directory}:`;
 const legacy = `moshi-v1:${directory}index.html:`;
 const current = prefix + 'current';
 const timestamp = (id: string) => prefix + 'updated:' + id;
+export const viewKey = (id: string) => prefix + 'view:' + id;
 const sampleSeen = prefix + 'sample-2';
 
 export interface Draft {
@@ -127,6 +128,7 @@ export function removeDraft({ id, raw }: DraftInfo): boolean {
   if (!stored || raw !== stored.raw) return false;
   localStorage.removeItem(stored.key);
   localStorage.removeItem(timestamp(id));
+  localStorage.removeItem(viewKey(id));
   completionCache.delete(id);
   return true;
 }

@@ -1,16 +1,21 @@
-import { ArrowDown, ArrowUp, Check, ChevronRight, CircleAlert, CircleCheck, ListChecks, Replace, RotateCcw, X } from 'lucide-preact';
+import { ArrowDown, ArrowUp, BookmarkX, Check, ChevronRight, CircleAlert, CircleCheck, ListChecks, Replace, RotateCcw, X } from 'lucide-preact';
 import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { sectionFor } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
 import { isConfirmed } from '../model/confirm.ts';
+import { isFlagged } from '../model/flags.ts';
+import { parseMarkup } from '../model/markup.ts';
 import type { Paper } from '../model/paper.ts';
+import { columnsOf, rowsOf } from '../model/table.ts';
+import type { Table } from '../model/table.ts';
 import { isVariant } from '../model/variants.ts';
 import { Dialog, IconButton, Segments } from './controls.tsx';
 import { ConfirmButton, ConfirmIssue, JumpToPlace, KanjiComparison, MisplacedWarning, OverlapWarning } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
-import { sections } from './sections.ts';
+import { fieldLabel, questionsIn, sections } from './sections.ts';
 
 const categories = {
-  all: 'すべて', missing: '未入力', repeat: '重複', clue: 'ヒント', kanji: '漢字', warning: 'その他', confirmed: '確認済み',
+  all: 'すべて', missing: '未入力', repeat: '重複', clue: 'ヒント', kanji: '漢字', warning: 'その他', flagged: '見直し', confirmed: '確認済み',
 };
 type Category = keyof typeof categories;
 
@@ -20,8 +25,22 @@ function category(p: Problem): Category {
 }
 
 function listed(problems: Problem[], paper: Paper, filter: Category) {
-  return problems.filter((p) => isConfirmed(paper, p) ? filter === 'confirmed' : filter === 'all' || filter === category(p));
+  return problems.filter((p) => isConfirmed(paper, p) ? filter === 'confirmed'
+    : filter === 'all' ? p.level !== 'flagged' : filter === category(p));
 }
+
+function excerpt(paper: Paper, ref: string) {
+  const [name, ...path] = ref.split('.');
+  const index = Number(path.at(-1));
+  const texts = name === 'passages' ? [paper.passages[index].source, paper.passages[index].body]
+    : columnsOf(name as Table, rowsOf(paper, name as Table)[index]).filter(([field]) => field !== 'half').map(([, value]) => value);
+  const text = parseMarkup(texts.find((text) => text.trim()) ?? '').map((part) => part.text).join('').trim();
+  return text.length > 40 ? text.slice(0, 40) + '…' : text || '（空欄）';
+}
+
+export const flaggedQuestions = (paper: Paper) => questionsIn(paper).filter((ref) => isFlagged(paper, ref)).map((ref): Problem => ({
+  ref, section: sectionFor(ref), level: 'flagged', message: `${fieldLabel(ref)}　${excerpt(paper, ref)}`,
+}));
 
 export interface ReviewPlace {
   filter: Category;
@@ -41,9 +60,10 @@ interface ReviewProps {
   visit: Visit;
   close: () => void;
   convert: () => void;
+  unflag: (ref: string) => void;
 }
 
-export function Review({ allProblems, paper, place, setPlace, visit, close, convert }: ReviewProps) {
+export function Review({ allProblems, paper, place, setPlace, visit, close, convert, unflag }: ReviewProps) {
   const confirm = useContext(ConfirmIssue);
   const items = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState(() => listed(allProblems, paper, place.filter).length ? place.filter : 'all');
@@ -75,7 +95,9 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
           {shown.map((p) => {
             const action = filter === 'confirmed'
               ? <button class="text-tool" onClick={() => confirm(p, false)}><RotateCcw /><span class="label">戻す</span></button>
-              : <ConfirmButton problem={p} />;
+              : p.level === 'flagged'
+                ? <button class="text-tool" onClick={() => unflag(p.ref)}><BookmarkX /><span class="label">外す</span></button>
+                : <ConfirmButton problem={p} />;
             if (p.overlap || p.misplaced) return (
               <JumpToPlace.Provider value={(at) => show(p, at)}>
                 {p.overlap && <OverlapWarning issue={p.overlap}>{action}</OverlapWarning>}
@@ -115,9 +137,10 @@ interface StepProps {
   visit: Visit;
   open: () => void;
   close: () => void;
+  unflag: (ref: string) => void;
 }
 
-export function ReviewSteps({ allProblems, paper, place: { filter, current }, visit, open, close }: StepProps) {
+export function ReviewSteps({ allProblems, paper, place: { filter, current }, visit, open, close, unflag }: StepProps) {
   const confirm = useContext(ConfirmIssue);
   const list = listed(allProblems, paper, filter);
   const last = useRef(0);
@@ -128,7 +151,7 @@ export function ReviewSteps({ allProblems, paper, place: { filter, current }, vi
   const previous = list[(problem ? at : last.current) - 1];
   const next = list[problem ? at + 1 : last.current];
   return (
-    <div class="review-steps" role="group" aria-label="入力チェックの項目">
+    <div class={`review-steps${filter === 'flagged' ? ' later' : ''}`} role="group" aria-label="入力チェックの項目">
       <button class="steps-list" title="一覧に戻る" onClick={open}>
         <ListChecks /><span>{categories[filter]}<small>{problem ? `${at + 1} / ${list.length}` : `残り${list.length}`}</small></span>
       </button>
@@ -138,6 +161,10 @@ export function ReviewSteps({ allProblems, paper, place: { filter, current }, vi
       <div>
         {problem?.confirmKey && filter !== 'confirmed' && <IconButton label="確認済みにして次へ" onClick={() => {
           confirm(problem, true);
+          if (next) visit(next);
+        }}><Check /></IconButton>}
+        {problem?.level === 'flagged' && <IconButton label="見直し済みにして次へ" onClick={() => {
+          unflag(problem.ref);
           if (next) visit(next);
         }}><Check /></IconButton>}
         <IconButton label="前の項目" disabled={!previous} onClick={() => visit(previous)}><ArrowUp /></IconButton>
