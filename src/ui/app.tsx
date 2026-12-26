@@ -4,7 +4,7 @@ import {
 } from 'lucide-preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedRefs } from '../model/changes.ts';
-import { placesOf, progress, sectionFor } from '../model/check.ts';
+import { overlapProblem, placesOf, progress, sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
 import { isConfirmed, setConfirmed, unconfirmed } from '../model/confirm.ts';
 import { toggleFlag } from '../model/flags.ts';
@@ -13,6 +13,7 @@ import type { Misplaced } from '../model/homophones.ts';
 import { levelName, levelOf } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
 import { moveRows } from '../model/rows.ts';
+import { savedOverlaps } from '../model/saved-questions.ts';
 import { sameData } from '../model/sharing.ts';
 import { convertVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
@@ -63,9 +64,11 @@ export function App() {
   const [review, setReview] = useState<ReviewPlace>(reviewStart);
   const [toast, setToast] = useState<{ message: string } | null>(null);
   const query = useRef('');
-  const allProblems = useMemo(() => state.proof && sameContent(state.proof.paper, paper) ? state.proof.problems : problemsOf(paper, state.proof?.fonts),
+  const localProblems = useMemo(() => state.proof && sameContent(state.proof.paper, paper) ? state.proof.problems : problemsOf(paper, state.proof?.fonts),
     [state.proof, paper]);
-  const lastProofProblems = state.proof?.problems ?? allProblems;
+  const repeats = useMemo(() => savedOverlaps(paper, workspace.savedQuestions).map(overlapProblem), [paper, workspace.savedQuestions]);
+  const allProblems = useMemo(() => [...localProblems, ...repeats], [localProblems, repeats]);
+  const lastProofProblems = state.proof?.problems ?? localProblems;
   const problems = useMemo(() => unconfirmed(paper, allProblems), [paper, allProblems]);
   const issues = useMemo(() => issuesByRef(paper, problems), [paper, problems]);
   const warned = new Set([...issues.keys()].map(sectionFor));
@@ -305,7 +308,7 @@ export function App() {
         <Editor key={workspace.editorKey} paper={paper} change={change} position={active} go={go}
           openMenu={() => setMenu(true)} onFocus={focus} problems={problems} issues={issues} fonts={state.proof?.fonts} check={check}>
           <Navigator {...{ paper, position: active, selected, problems, issues, gaps, next: gap, jump, fill }} />
-          <ReviewSteps allProblems={[...lastProofProblems, ...flagged]} paper={paper} place={review} visit={visit} open={openList} unflag={flag}
+          <ReviewSteps allProblems={[...lastProofProblems, ...repeats, ...flagged]} paper={paper} place={review} visit={visit} open={openList} unflag={flag}
             close={() => setReview((place) => ({ ...place, current: null }))} />
         </Editor>
         <Resizer />

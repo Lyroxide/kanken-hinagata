@@ -372,6 +372,7 @@ dialog::backdrop { background: var(--scrim); }
 .review-items .missing, .review-items svg { color: var(--muted); }
 .review:has(.review-conflict) { margin-block: max(18px, 22.5dvh - 80px) auto; }
 .review-conflict { border-top: 1px solid var(--line); }
+[data-kind="saved"] { overflow-wrap: anywhere; }
 .conflict-heading {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;

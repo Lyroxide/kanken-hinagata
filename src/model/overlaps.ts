@@ -15,11 +15,14 @@ export interface Place {
   end: number;
 }
 
-export interface Overlap {
-  kind: 'question' | 'choice' | 'kanji' | 'clue';
+export interface SavedPlace extends Place {
+  paper: Paper;
+}
+
+export type Overlap = {
   message: string;
   places: Place[];
-}
+} & ({ kind: 'question' | 'choice' | 'kanji' | 'clue' } | { kind: 'saved'; saved: SavedPlace[] });
 
 type Role = 'answer' | 'target' | 'given' | 'text' | 'ruby';
 type Locations = Map<string, Place>;
@@ -51,6 +54,10 @@ function location(ref: string, field: string, label: string, start = 0, end = st
 function promptKey(text: string) {
   return text.normalize('NFKC').replace(/[\s\p{P}\p{Variation_Selector}]/gu, '')
     .replace(/\p{Script=Han}/gu, standardForm);
+}
+
+export function wordKey(text: string) {
+  return promptKey(text).replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60));
 }
 
 function add(list: Locations, id: string, place: Place) {
@@ -92,7 +99,7 @@ function compareChoices(paper: Paper): Overlap[] {
     const groups = new Map<string, { words: Set<string>; places: Locations }>();
     for (const choice of boxEntries(paper, name)) {
       const { ref, word } = choice;
-      const key = promptKey(word).replace(/[ァ-ヶ]/g, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60));
+      const key = wordKey(word);
       const group = groups.get(key) ?? { words: new Set(), places: new Map() };
       const place = choicePlace(paper, name, choice);
       group.words.add(word);

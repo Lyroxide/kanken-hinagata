@@ -67,23 +67,32 @@ function completion(id: string, raw: string, paper: Paper) {
   return count;
 }
 
-export function listDrafts(): DraftInfo[] {
-  const items: DraftInfo[] = [];
+const draftRoot = (key: string) => [prefix, legacy].find((root) => key.startsWith(root + 'draft:'));
+export const isDraftKey = (key: string) => !!draftRoot(key);
+
+export function* storedDrafts(exclude?: string) {
   try {
     for (const name of Object.keys(localStorage)) {
-      const start = [prefix, legacy].find((root) => name.startsWith(root + 'draft:'));
+      const start = draftRoot(name);
       if (!start) continue;
       const id = name.slice(start.length + 'draft:'.length);
+      if (id === exclude) continue;
       try {
         const draft = readDraft(id);
-        if (draft?.raw && draft.key === name) {
-          const updated = new Date(Number(localStorage.getItem(timestamp(id)))).getTime() || 0;
-          items.push({ id, title: draft.paper.meta.title || '無題の模試', level: levelOf(draft.paper), updated,
-            ...completion(id, draft.raw, draft.paper) });
-        }
+        if (draft?.raw && draft.key === name) yield { id, paper: draft.paper, raw: draft.raw };
       } catch {}
     }
   } catch {}
+}
+
+export function listDrafts(): DraftInfo[] {
+  const items: DraftInfo[] = [];
+  for (const { id, paper, raw } of storedDrafts()) {
+    try {
+      const updated = new Date(Number(localStorage.getItem(timestamp(id)))).getTime() || 0;
+      items.push({ id, title: paper.meta.title || '無題の模試', level: levelOf(paper), updated, ...completion(id, raw, paper) });
+    } catch {}
+  }
   return items.sort((a, b) => b.updated - a.updated);
 }
 

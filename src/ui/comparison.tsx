@@ -52,7 +52,7 @@ function question(paper: Paper, place: Place) {
 interface QuestionProps {
   paper: Paper;
   place: Place;
-  jump: (place: Place) => void;
+  jump?: (place: Place) => void;
 }
 
 export function ComparisonQuestion({ paper, place, jump, children }: QuestionProps & { children?: ComponentChildren }) {
@@ -60,7 +60,7 @@ export function ComparisonQuestion({ paper, place, jump, children }: QuestionPro
     <header>
       <h3>{place.label}</h3>
       {children}
-      <button type="button" class="text-tool" onClick={() => jump(place)}>移動<ArrowRight /></button>
+      {jump && <button type="button" class="text-tool" onClick={() => jump(place)}>移動<ArrowRight /></button>}
     </header>
     <dl>{question(paper, place)}</dl>
   </section>;
@@ -133,6 +133,6 @@ export function Comparison({ paper, place, trigger, close, jump }: ComparisonPro
   }, [trigger, paper]);
   return <div class="comparison" ref={popup} popover="manual" role="region" aria-label="問題の比較">
     <IconButton label="比較を閉じる" onClick={dismiss}><X /></IconButton>
-    <ComparisonQuestion paper={paper} place={place} jump={(at) => { close(); jump(at); }} />
+    <ComparisonQuestion paper={paper} place={place} jump={jump && ((at) => { close(); jump(at); })} />
   </div>;
 }

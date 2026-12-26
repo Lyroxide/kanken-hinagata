@@ -368,6 +368,56 @@ async function editorialChecks(p: Page) {
   console.log('Live duplicate and clue checks, exact links, mobile passage scroll and nonblocking PDF/JSON passed.');
 }
 
+async function savedQuestions(p: Page) {
+  track(p);
+  const paper = emptyPaper();
+  paper.meta.title = '第1回';
+  paper.yomi[0] = { text: '［今日］は晴れ。', answer: 'きょう' };
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  const warning = p.locator('[data-field="yomi.0"] [data-kind=saved]');
+  assert.equal(await warning.count(), 0);
+  await p.locator('.files-button').click();
+  await p.getByRole('button', { name: 'この模試を複製' }).click();
+  await warning.waitFor();
+  const row = p.locator('[data-field="yomi.0"]');
+  await row.locator('input').fill('こんにち');
+  await warning.waitFor({ state: 'detached' });
+  await row.locator('textarea').fill('もう［今日］だ。');
+  await row.locator('input').fill('きょう');
+  await warning.getByRole('button', { name: '第1回・読み 1番' }).click();
+  const comparison = p.getByRole('region', { name: '問題の比較' });
+  assert.match(await comparison.innerText(), /今日は晴れ。/);
+  assert.equal(await comparison.getByRole('button', { name: '移動' }).count(), 0);
+  await p.keyboard.press('Escape');
+  await p.locator('.check-button').click();
+  await p.getByRole('button', { name: '重複 1' }).click();
+  const conflict = p.locator('.review-conflict[data-kind=saved]');
+  await conflict.locator('.conflict-heading').click();
+  assert.deepEqual(await conflict.locator('mark').allTextContents(), ['今日', '今日']);
+  await conflict.getByRole('button', { name: '移動' }).click();
+  await selected(p, 'text', '今日', 2);
+  await warning.locator('.confirm-issue').click();
+  await warning.waitFor({ state: 'detached' });
+  await p.getByRole('button', { name: '元に戻す', exact: true }).click();
+  await warning.waitFor();
+  const other = await p.context().newPage();
+  track(other);
+  await other.goto(url);
+  await other.locator('.files-button').click();
+  await other.locator('.draft button[title="第1回"]').click();
+  await other.locator('[data-field="yomi.0"] input').fill('こんにち');
+  await warning.waitFor({ state: 'detached' });
+  await other.locator('[data-field="yomi.0"] input').fill('きょう');
+  await warning.waitFor();
+  await other.close();
+  await p.locator('.files-button').click();
+  await p.locator('.draft').filter({ has: p.locator('button[title="第1回"]') }).getByRole('button', { name: '模試を削除' }).click();
+  await p.getByRole('button', { name: '削除', exact: true }).click();
+  await warning.waitFor({ state: 'detached' });
+  console.log('Saved question comparisons, confirmation, other-tab edits and deletion passed.');
+}
+
 async function openReferenceDraft(p: Page, paper: Paper = referencePaper) {
   await p.addInitScript((paper) => {
     const base = 'moshi-v1:/moshi/:';
@@ -2069,6 +2119,7 @@ try {
       [arrangeChoices, { viewport: { width: 1280, height: 800 } }],
       [jun1, desk],
       [editorialChecks, desk],
+      [savedQuestions, desk],
       [appearance, desk],
       [publishedSample],
       [mobile, { viewport: { width: 390, height: 844 }, colorScheme: 'light', isMobile: engine !== 'firefox', hasTouch: true }],

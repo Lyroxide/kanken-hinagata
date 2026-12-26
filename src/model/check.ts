@@ -36,6 +36,15 @@ export interface Problem {
 
 export const placesOf = ({ overlap, misplaced }: Problem) => (overlap ?? misplaced)?.places;
 
+function aboutPlaces({ places, message }: Overlap | Misplaced): Problem {
+  return {
+    ref: places[0].ref, section: sectionFor(places[0].ref), level: 'warning', message,
+    confirmKey: confirmKey(places.map((place) => place.ref), message),
+  };
+}
+
+export const overlapProblem = (overlap: Overlap): Problem => ({ ...aboutPlaces(overlap), overlap });
+
 const HIRAGANA = /^[ぁ-ゖー]+$/;
 const KATAKANA = /^[ァ-ヺー]+$/;
 const KANA = /^[ぁ-ゖァ-ヺー・]+$/;
@@ -230,12 +239,8 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   questions('koji', 'kaki');
   checkPassages(paper, problems, at);
   checkCharacters(paper, fonts, at);
-  const aboutPlaces = ({ places, message }: Overlap | Misplaced) => ({
-    ref: places[0].ref, section: sectionFor(places[0].ref), level: 'warning' as const, message,
-    confirmKey: confirmKey(places.map((place) => place.ref), message),
-  });
   for (const misplaced of checkHomophones(paper)) problems.push({ ...aboutPlaces(misplaced), misplaced });
-  for (const overlap of checkOverlaps(paper)) problems.push({ ...aboutPlaces(overlap), overlap });
+  for (const overlap of checkOverlaps(paper)) problems.push(overlapProblem(overlap));
   return problems;
 }
 

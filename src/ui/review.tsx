@@ -107,6 +107,7 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
           {shown.map((p) => {
             if (p.overlap) {
               const { kind, message, places } = p.overlap;
+              const saved = p.overlap.kind === 'saved' ? p.overlap.saved : [];
               const key = p.confirmKey!;
               const open = expanded.has(key);
               const checked = places.filter((at) => isConfirmed(paper, p, at));
@@ -119,7 +120,7 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
                 }}>
                   {kind === 'clue' ? <Lightbulb /> : <Repeat2 />}
                   <span>{message}</span>
-                  <small>{checked.length && !allChecked ? `残り${places.length - checked.length}` : places.length}か所</small>
+                  <small>{checked.length && !allChecked ? `残り${places.length - checked.length}` : places.length + saved.length}か所</small>
                   <ChevronRight />
                 </button>
                 {open && <>
@@ -133,6 +134,7 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
                       </button>
                     </ComparisonQuestion>;
                   })}
+                  {saved.map((place) => <ComparisonQuestion paper={place.paper} place={place} />)}
                   {places.length > 1 && <footer>
                     <button type="button" class="text-tool" onClick={() => confirm(p, !allChecked)}>
                       {allChecked ? <RotateCcw /> : <Check />}<span class="label">{allChecked ? 'すべて戻す' : 'すべて確認済みにする'}</span>

@@ -49,7 +49,7 @@ interface PlacesWarningProps {
   kind: string;
   icon: LucideIcon;
   message: string;
-  places: Place[];
+  places: (Place & { paper?: Paper })[];
   paper?: Paper;
   listed?: number;
   children?: ComponentChildren;
@@ -83,8 +83,8 @@ function PlacesWarning({ kind, icon: Icon, message, places, paper, listed = plac
         </details>}
       </div>}
       <div class="issue-actions">{children}</div>
-      {paper && selected && <Comparison paper={paper} trigger={preview.trigger} place={selected}
-        close={() => setPreview(null)} jump={jump} />}
+      {paper && selected && <Comparison paper={selected.paper ?? paper} trigger={preview.trigger} place={selected}
+        close={() => setPreview(null)} jump={selected.paper ? undefined : jump} />}
     </div>
   );
 }
@@ -92,7 +92,7 @@ function PlacesWarning({ kind, icon: Icon, message, places, paper, listed = plac
 function OverlapWarning({ issue, paper, at, children }: {
   issue: Overlap; paper: Paper; at: string; children?: ComponentChildren;
 }) {
-  const places = issue.places.filter((place) => place.ref !== at);
+  const places = issue.kind === 'saved' ? issue.saved : issue.places.filter((place) => place.ref !== at);
   return <PlacesWarning {...issue} paper={paper} places={places} icon={issue.kind === 'clue' ? Lightbulb : Repeat2} listed={3}>{children}</PlacesWarning>;
 }
 

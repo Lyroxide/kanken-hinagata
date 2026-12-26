@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { samplePaper } from '../data/sample.ts';
 import { emptyPaper, levelOf } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
+import { indexSavedQuestions } from '../model/saved-questions.ts';
 import { shareUnchanged } from '../model/sharing.ts';
-import { initialDraft, listDrafts, newDraft, pristineOldSample, readDraft, remember, removeDraft, saveDraft } from './drafts.ts';
+import {
+  initialDraft, isDraftKey, listDrafts, newDraft, pristineOldSample, readDraft, remember, removeDraft, saveDraft, storedDrafts,
+} from './drafts.ts';
 import type { Draft, DraftInfo } from './drafts.ts';
 import type { Change } from './sections.ts';
 
@@ -27,6 +30,8 @@ export function useWorkspace() {
   const [state, set] = useState(() => session(initialDraft()));
   const { opened, paper, past, future } = state;
   const [id, setId] = useState(opened.id);
+  const [revision, refreshDrafts] = useState(0);
+  const savedQuestions = useMemo(() => indexSavedQuestions(Array.from(storedDrafts(id), (draft) => draft.paper)), [id, revision]);
   const [status, setStatus] = useState<Status>('saved');
   const previous = useRef<{ opened: Draft; last: Draft } | null>(null);
 
@@ -52,6 +57,7 @@ export function useWorkspace() {
       return;
     }
     const check = (event?: StorageEvent) => {
+      if (event && (!event.key || (event.key !== last.key && isDraftKey(event.key)))) refreshDrafts((n) => n + 1);
       if (event?.key && event.key !== last.key) return;
       try {
         setStatus(localStorage.getItem(last.key) === last.raw ? 'saved' : 'changed');
@@ -101,7 +107,10 @@ export function useWorkspace() {
   };
   const remove = (draft: DraftInfo): Removal => {
     if (!removeDraft(draft)) return { result: 'refused' };
-    if (draft.id !== id) return { result: 'removed' };
+    if (draft.id !== id) {
+      refreshDrafts((n) => n + 1);
+      return { result: 'removed' };
+    }
     const [latest] = listDrafts();
     const other = (latest && readDraft(latest.id)) ?? newDraft(emptyPaper(levelOf(paper)));
     set(session(other));
@@ -109,7 +118,7 @@ export function useWorkspace() {
   };
 
   return {
-    id, editorKey: opened.id, status, saved, forked: id !== opened.id,
+    id, editorKey: opened.id, status, saved, forked: id !== opened.id, savedQuestions,
     paper, change, undo, redo, canUndo: !!past.length, canRedo: !!future.length,
     create: (value: Paper) => set(session(newDraft(value))),
     open: (id: string) => {
