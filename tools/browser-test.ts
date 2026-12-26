@@ -1495,10 +1495,9 @@ async function resuming(p: Page) {
   await p.locator('.draft').filter({ has: p.locator('button:not([aria-current=true]):first-child') }).getByRole('button', { name: '模試を削除' }).click();
   await button('削除').click();
   assert.equal(await views(), 1);
-  await p.evaluate(() => {
+  await p.addInitScript(() => {
     const key = Object.keys(localStorage).find((key) => key.includes(':view:'))!;
     localStorage.setItem(key, '{"position":{"section":"goji","tab":9}}');
-    window.addEventListener('pagehide', () => localStorage.setItem(key, '{"position":{"section":"goji","tab":9}}'));
   });
   await p.reload();
   await ready(p);
