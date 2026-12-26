@@ -84,6 +84,26 @@ test('sentences', () => {
   expect(progress(paper).koji).toEqual({ done: 9, total: 10 });
 });
 
+test('written answers mixing kanji with anything else', () => {
+  paper.kaki[0].answer = '花ぞの';
+  paper.kaki[1].answer = '花園／ハナ園';
+  paper.koji[2].answer = '石1';
+  paper.goi.items[0].answer = '閑せい';
+  paper.tairui.items[0].answer = '温（おん）暖';
+  paper.passages[0].body = paper.passages[0].body.replace('隅', '隅っこ');
+  expect(problems()).toEqual([
+    'warning kaki.0 1番の答え「花ぞの」に漢字以外の文字があります',
+    'warning kaki.1 2番の答え「ハナ園」に漢字以外の文字があります',
+    'warning goi.items.0 1番の答え「閑せい」に漢字以外の文字があります',
+    'warning tairui.items.0 1番の答え「温（おん）暖」に漢字以外の文字があります',
+    'warning koji.2 3番の答え「石1」に漢字以外の文字があります',
+    'warning passages.0 文章Aの書き取り1「スミ」の答え「隅っこ」に漢字以外の文字があります',
+  ]);
+  paper = completePaper();
+  ['堂々', '尋（訊）', '横(汪)溢', '葛\u{e0100}', '𠮟責／叱責'].forEach((answer, i) => { paper.kaki[i].answer = answer; });
+  expect(problems().filter((p) => p.includes('漢字以外'))).toEqual([]);
+});
+
 test('words and boxes', () => {
   paper.goi.items[1].reading = '';
   paper.goi.items[2].reading = 'あん／いん';

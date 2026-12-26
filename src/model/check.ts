@@ -37,6 +37,7 @@ const HIRAGANA = /^[ぁ-ゖー]+$/;
 const KATAKANA = /^[ァ-ヺー]+$/;
 const KANA = /^[ぁ-ゖァ-ヺー・]+$/;
 const KANJI = /\p{Script=Han}/u;
+const ONLY_KANJI = /^[\p{Script=Han}\p{Variation_Selector}（）()]+$/u;
 const NOT_HIRAGANA = 'にひらがな以外の文字があります';
 const EXPOSED_ANSWER = /[【［][^】］\n]*[｜|]|[｜|][^【［\n]*[】］]/;
 
@@ -99,7 +100,8 @@ class Report {
   }
 
   kanji(name: string, value: string) {
-    this.expect(KANJI, name, value, 'に漢字がありません');
+    const odd = alternatives(value).find((v) => !KANJI.test(v) || !ONLY_KANJI.test(v));
+    if (odd) this.warn(`の${name}「${odd}」に漢字${KANJI.test(odd) ? '以外の文字があります' : 'がありません'}`);
   }
 
   fourKanji(word: string) {
