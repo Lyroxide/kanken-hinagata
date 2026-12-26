@@ -363,6 +363,8 @@ dialog::backdrop { background: var(--scrim); }
 .overlap-warning > svg { width: 15px; height: 15px; margin-top: 3px; color: inherit; }
 .review-items .overlap-warning { padding: 12px 12px 12px 20px; border-top: 1px solid var(--faint); font-size: 13px; }
 .overlap-warning summary { width: fit-content; cursor: pointer; font-size: 12px; padding-block: 4px; color: var(--muted); }
+.issue-actions { display: flex; align-items: center; gap: 4px; }
+.issue-actions .regroup { height: 26px; border: 1px solid var(--line); background: var(--control); color: var(--link); font-weight: 600; }
 .related-fields { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .related-fields button {
   display: inline-flex;

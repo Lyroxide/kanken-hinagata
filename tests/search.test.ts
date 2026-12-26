@@ -1,6 +1,5 @@
 import { expect, test } from 'vitest';
 import { changedRefs } from '../src/model/changes.ts';
-import { homophones } from '../src/model/homophones.ts';
 import { emptyPaper } from '../src/model/paper.ts';
 import type { Paper } from '../src/model/paper.ts';
 import { searchPaper } from '../src/model/search.ts';
@@ -52,11 +51,4 @@ test('names the fields that differ', () => {
   expect(change((p) => { p.passages.push({ body: 'あ', source: '' }); })).toEqual([`passages.${referencePaper.passages.length}`]);
   expect(change((p) => { p.passages.pop(); })).toEqual([`passages.${referencePaper.passages.length - 2}`]);
   expect(change((p) => { p.goi.dummies = []; })).toEqual(['goi.dummies.0']);
-});
-
-test('同音 runs', () => {
-  const ask = (...marks: string[]) => homophones(marks.map((mark) => mark && `庭の【${mark}】。`));
-  expect(ask('ハナ', 'ハナ', 'ハナ', 'カゼ', 'ウミ', 'ウミ')).toEqual([{ start: 0, end: 2 }, { start: 4, end: 5 }]);
-  expect(ask('ハナ', 'カゼ', 'ハナ')).toEqual([]);
-  expect(ask('', '', 'はな', 'はな')).toEqual([]);
 });

@@ -1,16 +1,19 @@
 import { ArrowDown, ArrowUp, Parentheses, Plus, SpellCheck, X } from 'lucide-preact';
 import { Fragment } from 'preact';
+import type { TargetedMouseEvent } from 'preact';
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
 import { remapConfirmed } from '../model/confirm.ts';
 import { splitInlineAnswer, splitInlineCorrection } from '../model/edit.ts';
 import { MAX_DUMMIES } from '../model/file.ts';
-import { homophones } from '../model/homophones.ts';
+import { homophones, includes, lengthOf } from '../model/homophones.ts';
+import type { Run } from '../model/homophones.ts';
 import { kanjiIn } from '../model/kanji.ts';
 import { BLANK } from '../model/markup.ts';
 import { hasChoices } from '../model/paper.ts';
 import type { Half, Paper, YojiChoice } from '../model/paper.ts';
+import { moveRows, swapAdjacentRuns } from '../model/rows.ts';
 import { rowRef, rowsOf } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 import { ChoiceTools } from './choice-order.tsx';
@@ -289,22 +292,58 @@ function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
   );
 }
 
+const questionAt = (i: number): Run => ({ start: i, end: i });
+
+const groupTools = (list: Element, i: number) => Array.from(list.querySelectorAll<HTMLElement>('.group-tools'))
+  .filter(({ dataset }) => Number(dataset.start) <= i).at(-1);
+
+const middleOf = (el: Element) => el.getBoundingClientRect().top + el.clientHeight / 2;
+
+function scrollUnderPointer(list: Element, button: Element, pointerY: number) {
+  list.scrollTop += middleOf(button) - pointerY;
+}
+
+function focusEnabled(...buttons: HTMLButtonElement[]) {
+  buttons.find((button) => !button.disabled)?.focus({ preventScroll: true });
+}
+
+type ArrowClick = TargetedMouseEvent<HTMLButtonElement>;
+
+function keepArrowInPlace({ currentTarget, detail: clicks, clientY }: ArrowClick, step: number, movedTools: (list: Element) => Element | null | undefined) {
+  const list = currentTarget.closest('.form-scroll')!;
+  const pointerY = clicks ? clientY : middleOf(currentTarget);
+  requestAnimationFrame(() => {
+    const tools = movedTools(list);
+    if (!tools) return;
+    const [up, down] = tools.querySelectorAll('button');
+    const [pressed, opposite] = step < 0 ? [up, down] : [down, up];
+    scrollUnderPointer(list, pressed, pointerY);
+    focusEnabled(pressed, opposite);
+  });
+}
+
 export function Questions(props: Props & { tab: number; issues: Issues; fonts?: FontStore }) {
   const { name, paper, change, tab, issues } = props;
   const { from, to } = rowRange(name, tab, paper);
-  const swap = (i: number, j: number) => change((p) => {
-    const rows = rowsOf(p, name);
-    [rows[i], rows[j]] = [rows[j], rows[i]];
-    const move = (n: number) => n === i ? j : n === j ? i : n;
-    if (hasChoices(name)) remapChoices(p, name, 'items', move);
-    remapConfirmed(p, hasChoices(name) ? `${name}.items` : name, move);
-  });
-  const bracket = new Map<number, string>();
-  if (name === 'kaki' && !tab) {
-    for (const { start, end } of homophones(paper.kaki.slice(from, to).map(({ text }) => text))) {
-      for (let i = start; i <= end; i++) bracket.set(from + i, i === start ? 'first' : i === end ? 'last' : '');
-    }
-  }
+  const groups = name === 'kaki' && !tab ? homophones(paper.kaki.slice(from, to).map(({ text }) => text)) : [];
+  const groupAt = (i: number) => groups.find((group) => includes(group, i));
+  const adjacentBlock = (block: Run, step: number): Run | undefined => {
+    const next = step < 0 ? block.start - 1 : block.end + 1;
+    if (next < from || next >= to || (name === 'yojiKaki' && yojiHalf(block.start) !== yojiHalf(next))) return;
+    const group = groupAt(next);
+    return group && group !== groupAt(block.start) ? group : questionAt(next);
+  };
+  const rowTools = (list: Element, i: number) => list.querySelector(`[data-field="${rowRef(name, i)}"] .move-tools`);
+  const arrow = (block: Run, step: number, label: string) => {
+    const other = adjacentBlock(block, step);
+    return <IconButton label={label} disabled={!other} onClick={(e) => {
+      if (!other) return;
+      const start = block.start + step * lengthOf(other);
+      const toolsIn = e.currentTarget.closest('.group-tools') ? groupTools : rowTools;
+      keepArrowInPlace(e, step, (list) => toolsIn(list, start));
+      change((p) => moveRows(p, name, swapAdjacentRuns(block, other)));
+    }}>{step < 0 ? <ArrowUp /> : <ArrowDown />}</IconButton>;
+  };
   return (
     <>
       {hasChoices(name) && <ChoiceTools {...{ name, paper, change }} fonts={props.fonts} />}
@@ -312,21 +351,27 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
         const i = from + index;
         const ref = rowRef(name, i);
         const warnings = issues.get(ref);
-        const canMove = (toIndex: number) => toIndex >= from && toIndex < to &&
-          (name !== 'yojiKaki' || yojiHalf(i) === yojiHalf(toIndex));
-        const side = bracket.get(i);
+        const group = groupAt(i);
         return <Fragment key={ref}>
           {name === 'yojiKaki' && i % 5 === 0 && <h3 class="half-heading">
             {i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span><b aria-hidden="true">{i ? '〇〇□□' : '□□〇〇'}</b>
           </h3>}
+          {group?.start === i && <div class="group-heading">
+            <span class="homophone first" />
+            <h3 title="同じ読みが続くため、印刷時に一つの括弧でまとまります">同音<span>{i + 1}〜{group.end + 1}番</span></h3>
+            <div class="group-tools" data-start={i} role="group" aria-label={`同音の${i + 1}〜${group.end + 1}番`}>
+              まとめて移動
+              {arrow(group, -1, 'まとめて上へ移動')}
+              {arrow(group, 1, 'まとめて下へ移動')}
+            </div>
+          </div>}
           <div class="question-row" data-field={ref} role="group" aria-label={`${i + 1}番`}>
-            {side !== undefined && <span class={`homophone ${side}`} title="同じ読みが続くため、印刷時に一つの括弧でまとまります" />}
+            {group && <span class={`homophone${group.end === i ? ' last' : ''}`} />}
             <div class="number-col">
               <span class="number">{name === 'onkun' ? 'アイウエオ'[i] : i + 1}</span>
-              {side === 'first' && <small class="same-reading">同音</small>}
               <div class="move-tools">
-                <IconButton label="上へ移動" disabled={!canMove(i - 1)} onClick={() => swap(i, i - 1)}><ArrowUp /></IconButton>
-                <IconButton label="下へ移動" disabled={!canMove(i + 1)} onClick={() => swap(i, i + 1)}><ArrowDown /></IconButton>
+                {arrow(questionAt(i), -1, '上へ移動')}
+                {arrow(questionAt(i), 1, '下へ移動')}
               </div>
             </div>
             <div class="question-fields">

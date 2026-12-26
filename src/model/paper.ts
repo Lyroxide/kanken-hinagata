@@ -144,6 +144,7 @@ export const choiceBoxesOf = (paper: Paper): readonly ChoiceBox[] => isJun1(pape
 export const COUNTS = {
   yomi: 30,
   kaki: 20,
+  kokuji: 2,
   goi: 5,
   goiDummies: 3,
   yojiKaki: 10,
@@ -163,6 +164,8 @@ export const COUNTS = {
 } as const;
 
 export const MAX_PASSAGES = 6;
+
+export const mainKakiCount = (paper: Paper) => isJun1(paper) ? COUNTS.kaki : COUNTS.kaki - COUNTS.kokuji;
 
 export const passageKakiCount = (paper: Paper) => isJun1(paper) ? COUNTS.jun1PassageKaki : COUNTS.passageKaki;
 

@@ -4,11 +4,14 @@ import {
 } from 'lucide-preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { changedRefs } from '../model/changes.ts';
-import { progress, sectionFor } from '../model/check.ts';
+import { placesOf, progress, sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
 import { setConfirmed, unconfirmed } from '../model/confirm.ts';
+import { gatherHomophones, lengthOf, moveGroupsToEnd } from '../model/homophones.ts';
+import type { Misplaced } from '../model/homophones.ts';
 import { levelName, levelOf } from '../model/paper.ts';
 import type { Paper } from '../model/paper.ts';
+import { moveRows } from '../model/rows.ts';
 import { sameData } from '../model/sharing.ts';
 import { convertVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
@@ -17,7 +20,7 @@ import { Dialog, IconButton, Notify, withKeys } from './controls.tsx';
 import { Editor } from './editor.tsx';
 import { ExportDialog, Files, saveFile } from './files.tsx';
 import { Guide } from './guide.tsx';
-import { AskToConvert, ConfirmIssue, issuesByRef, JumpToPlace, selectField } from './issues.tsx';
+import { AskToConvert, ConfirmIssue, issuesByRef, JumpToPlace, RegroupHomophones, selectField } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
 import { Preview } from './preview.tsx';
 import { problemsOf, useProof } from './proof.ts';
@@ -80,7 +83,7 @@ export function App() {
   };
   const visit: Visit = (problem, range) => {
     setReview((place) => ({ ...place, current: problem }));
-    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji } : problem.overlap?.places[0]);
+    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji } : placesOf(problem)?.[0]);
     jump(place?.ref ?? problem.ref, undefined, place);
   };
   const jump = (ref: string, answer?: number, issue?: FieldRange) => {
@@ -166,10 +169,22 @@ export function App() {
     jump(ref, undefined, { field, start, end: start + standard.length });
   };
 
+  const regroup = (misplaced: Misplaced) => {
+    const regrouping = misplaced.kind === 'apart' ? gatherHomophones(paper, misplaced.reading) : moveGroupsToEnd(paper);
+    if (!regrouping) return;
+    const { destination, newIndexOf } = regrouping;
+    change((p) => moveRows(p, 'kaki', newIndexOf));
+    jump(`kaki.${destination.start}`);
+    const place = `${destination.start + 1}〜${destination.end + 1}番`;
+    notify(misplaced.kind === 'apart' ? `「${misplaced.reading}」の${lengthOf(destination)}問を${place}にまとめました。`
+      : `同音の問題を${place}に移動しました。`);
+  };
+
   const navigate = (name: Section) => go({ section: name, tab: 0 });
   return <PaperLevel.Provider value={levelOf(paper)}><AskToConvert.Provider value={(asked) => setModal({ asked })}>
   <JumpToPlace.Provider value={(place) => jump(place.ref, undefined, place)}><Notify.Provider value={notify}>
   <ConfirmIssue.Provider value={(problem, confirmed) => change((p) => setConfirmed(p, problem, confirmed))}>
+  <RegroupHomophones.Provider value={regroup}>
     <div class={`application${menu ? ' menu-open' : ''}${previewing ? ' previewing' : ''}`}>
       <header class="app-header">
         <div class="brand">
@@ -270,5 +285,5 @@ export function App() {
       </Dialog> : <VariantDialog problems={problems} preselected={modal.asked} close={close} apply={convert} />)}
       {toast && <p class="toast" role="status">{toast.message}</p>}
     </div>
-  </ConfirmIssue.Provider></Notify.Provider></JumpToPlace.Provider></AskToConvert.Provider></PaperLevel.Provider>;
+  </RegroupHomophones.Provider></ConfirmIssue.Provider></Notify.Provider></JumpToPlace.Provider></AskToConvert.Provider></PaperLevel.Provider>;
 }

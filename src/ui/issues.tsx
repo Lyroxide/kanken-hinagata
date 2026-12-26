@@ -1,8 +1,11 @@
-import { ArrowRight, Check, ChevronRight, CircleAlert, Copy, Lightbulb, Repeat2 } from 'lucide-preact';
+import { ArrowDownToLine, ArrowRight, Check, ChevronRight, ChevronsDownUp, CircleAlert, Copy, Lightbulb, Repeat2 } from 'lucide-preact';
+import type { LucideIcon } from 'lucide-preact';
 import { createContext } from 'preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { placesOf } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
+import type { Misplaced } from '../model/homophones.ts';
 import type { KanjiIssue } from '../model/kanji.ts';
 import type { Overlap, Place } from '../model/overlaps.ts';
 import { isVariant } from '../model/variants.ts';
@@ -13,13 +16,14 @@ export type Issues = Map<string, Problem[]>;
 export type FieldRange = Pick<Place, 'field' | 'start' | 'end'>;
 export const JumpToPlace = createContext<(place: Place) => void>(() => {});
 export const ConfirmIssue = createContext<(problem: Problem, confirmed: boolean) => void>(() => {});
+export const RegroupHomophones = createContext<(misplaced: Misplaced) => void>(() => {});
 export const AskToConvert = createContext<(variant: Variant) => void>(() => {});
 
 export function issuesByRef(problems: Problem[]): Issues {
   const issues: Issues = new Map();
   for (const p of problems) {
     if (p.level !== 'warning') continue;
-    const refs = p.overlap ? new Set(p.overlap.places.map((place) => place.ref)) : [p.ref];
+    const refs = new Set(placesOf(p)?.map((place) => place.ref) ?? [p.ref]);
     for (const ref of refs) {
       const list = issues.get(ref);
       if (list) list.push(p);
@@ -38,27 +42,54 @@ export function ConfirmButton({ problem, compact }: { problem: Problem; compact?
   </button>;
 }
 
-export function OverlapWarning({ issue, children }: { issue: Overlap; children?: ComponentChildren }) {
+interface PlacesWarningProps {
+  kind: string;
+  icon: LucideIcon;
+  message: string;
+  places: Place[];
+  listed?: number;
+  children?: ComponentChildren;
+}
+
+function PlacesWarning({ kind, icon: Icon, message, places, listed = places.length, children }: PlacesWarningProps) {
   const jump = useContext(JumpToPlace);
   const [expanded, setExpanded] = useState(false);
   const link = (place: Place) => (
     <button type="button" onClick={() => jump(place)}>{place.label}<ChevronRight /></button>
   );
-  const { places } = issue;
   return (
-    <div class="overlap-warning" data-kind={issue.kind}>
-      {issue.kind === 'clue' ? <Lightbulb /> : <Repeat2 />}
+    <div class="overlap-warning" data-kind={kind}>
+      <Icon />
       <div>
-        <p>{issue.message}</p>
-        <div class="related-fields">{places.slice(0, 3).map(link)}</div>
-        {places.length > 3 && <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
-          <summary>ほか{places.length - 3}か所</summary>
-          {expanded && <div class="related-fields">{places.slice(3).map(link)}</div>}
+        <p>{message}</p>
+        <div class="related-fields">{places.slice(0, listed).map(link)}</div>
+        {places.length > listed && <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
+          <summary>ほか{places.length - listed}か所</summary>
+          {expanded && <div class="related-fields">{places.slice(listed).map(link)}</div>}
         </details>}
       </div>
-      {children}
+      <div class="issue-actions">{children}</div>
     </div>
   );
+}
+
+export function OverlapWarning({ issue, children }: { issue: Overlap; children?: ComponentChildren }) {
+  return <PlacesWarning {...issue} icon={issue.kind === 'clue' ? Lightbulb : Repeat2} listed={3}>{children}</PlacesWarning>;
+}
+
+const regroupings = {
+  apart: { icon: ChevronsDownUp, label: 'まとめる', title: '離れている問題を移動して、連続させます' },
+  early: { icon: ArrowDownToLine, label: '末尾に移動', title: '同音の問題を、順番を変えずに末尾へ移動します' },
+};
+
+export function MisplacedWarning({ issue, children }: { issue: Misplaced; children?: ComponentChildren }) {
+  const regroup = useContext(RegroupHomophones);
+  const { kind, message, places } = issue;
+  const { icon, label, title } = regroupings[kind];
+  return <PlacesWarning {...{ kind, icon, message, places }}>
+    <button type="button" class="text-tool regroup" title={title} onClick={() => regroup(issue)}><span class="label">{label}</span></button>
+    {children}
+  </PlacesWarning>;
 }
 
 export function KanjiComparison({ issue: { char, standard } }: { issue: KanjiIssue }) {
@@ -126,7 +157,8 @@ export function Warnings({ problems }: { problems?: Problem[] }) {
   const convert = useContext(AskToConvert);
   if (!problems?.length) return null;
   const confirm = (p: Problem) => <ConfirmButton problem={p} compact />;
-  const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap}>{confirm(p)}</OverlapWarning> : p.kanji ? (
+  const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap}>{confirm(p)}</OverlapWarning>
+    : p.misplaced ? <MisplacedWarning issue={p.misplaced}>{confirm(p)}</MisplacedWarning> : p.kanji ? (
     <div class="kanji-warning">
       <button type="button" class="kanji-issue" onClick={(e) => {
         const row = e.currentTarget.closest<HTMLElement>('[data-field]');

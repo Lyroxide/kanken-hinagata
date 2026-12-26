@@ -2,6 +2,8 @@ import type { Fonts } from '../layout/display.ts';
 import { kanaNumbers, passageCounts, passageMarks } from './answers.ts';
 import { graphemes, splitYoji, yojiHalf } from './choices.ts';
 import { unconfirmed } from './confirm.ts';
+import { checkHomophones } from './homophones.ts';
+import type { Misplaced } from './homophones.ts';
 import { inlineText } from './inline.ts';
 import { inspectField, kanjiIn, kanjiMessage, levelOf, standardForm } from './kanji.ts';
 import type { KanjiIssue } from './kanji.ts';
@@ -25,6 +27,7 @@ export interface Problem {
   blocksPrint?: true;
   kanji?: KanjiIssue;
   overlap?: Overlap;
+  misplaced?: Misplaced;
   message: string;
   confirmKey?: ConfirmKey;
   missingMarks?: number;
@@ -32,6 +35,8 @@ export interface Problem {
 
 export const confirmKey = (refs: string | Iterable<string>, message: string): ConfirmKey =>
   `${typeof refs === 'string' ? refs : [...new Set(refs)].sort().join(',')} ${message}`;
+
+export const placesOf = ({ overlap, misplaced }: Problem) => (overlap ?? misplaced)?.places;
 
 const HIRAGANA = /^[ぁ-ゖー]+$/;
 const KATAKANA = /^[ァ-ヺー]+$/;
@@ -221,11 +226,12 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   questions('koji', 'kaki');
   checkPassages(paper, problems, at);
   checkCharacters(paper, fonts, at);
-  for (const overlap of checkOverlaps(paper)) {
-    const { ref } = overlap.places[0];
-    problems.push({ ref, section: sectionFor(ref), level: 'warning', message: overlap.message, overlap,
-      confirmKey: confirmKey(overlap.places.map((place) => place.ref), overlap.message) });
-  }
+  const aboutPlaces = ({ places, message }: Overlap | Misplaced) => ({
+    ref: places[0].ref, section: sectionFor(places[0].ref), level: 'warning' as const, message,
+    confirmKey: confirmKey(places.map((place) => place.ref), message),
+  });
+  for (const misplaced of checkHomophones(paper)) problems.push({ ...aboutPlaces(misplaced), misplaced });
+  for (const overlap of checkOverlaps(paper)) problems.push({ ...aboutPlaces(overlap), overlap });
   return problems;
 }
 

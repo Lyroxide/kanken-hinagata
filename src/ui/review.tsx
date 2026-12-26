@@ -5,7 +5,7 @@ import { isConfirmed } from '../model/confirm.ts';
 import type { Paper } from '../model/paper.ts';
 import { isVariant } from '../model/variants.ts';
 import { Dialog, IconButton, Segments } from './controls.tsx';
-import { ConfirmButton, ConfirmIssue, JumpToPlace, KanjiComparison, OverlapWarning } from './issues.tsx';
+import { ConfirmButton, ConfirmIssue, JumpToPlace, KanjiComparison, MisplacedWarning, OverlapWarning } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
 import { sections } from './sections.ts';
 
@@ -76,9 +76,10 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
             const action = filter === 'confirmed'
               ? <button class="text-tool" onClick={() => confirm(p, false)}><RotateCcw /><span class="label">戻す</span></button>
               : <ConfirmButton problem={p} />;
-            if (p.overlap) return (
+            if (p.overlap || p.misplaced) return (
               <JumpToPlace.Provider value={(at) => show(p, at)}>
-                <OverlapWarning issue={p.overlap}>{action}</OverlapWarning>
+                {p.overlap && <OverlapWarning issue={p.overlap}>{action}</OverlapWarning>}
+                {p.misplaced && <MisplacedWarning issue={p.misplaced}>{action}</MisplacedWarning>}
               </JumpToPlace.Provider>
             );
             return (

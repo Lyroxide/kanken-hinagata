@@ -1049,6 +1049,94 @@ async function proofreading(p: Page) {
   console.log('入力チェック: stepping, remembered list, blocking marks and 確認済み that follow their questions passed.');
 }
 
+async function grouping(p: Page) {
+  track(p);
+  const paper = structuredClone(referencePaper);
+  const { kaki } = paper;
+  [kaki[2], kaki[15]] = [kaki[15], kaki[2]];
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  await p.locator('.section-link').filter({ hasText: '書き取り' }).click();
+  const row = (i: number) => p.locator(`[data-field="kaki.${i}"]`);
+  const offers = p.getByRole('button', { name: 'まとめる', exact: true });
+  const up = p.getByRole('button', { name: 'まとめて上へ移動' });
+  const down = p.getByRole('button', { name: 'まとめて下へ移動' });
+  const range = (text: string) => p.locator('.group-heading').filter({ hasText: text }).waitFor();
+  const order = () => p.locator('.question-row [name=answer]').evaluateAll((fields) => fields.map((el) => (el as HTMLInputElement).value));
+  const undo = () => p.getByRole('button', { name: '元に戻す', exact: true }).click();
+  const focusOn = (label: string) => p.waitForFunction((label) => document.activeElement?.getAttribute('aria-label') === label, label);
+  const answers = kaki.map(({ answer }) => answer);
+  const before = answers.slice(0, 18);
+  const group = [2, 14, 16, 17].map((i) => answers[i]);
+  const others = before.filter((answer) => !group.includes(answer));
+  const placed = (at: number) => [...others.slice(0, at), ...group, ...others.slice(at)];
+
+  assert.equal(await offers.count(), 4);
+  await row(2).getByRole('button', { name: '確認済みにする' }).click();
+  assert.equal(await offers.count(), 0);
+  await undo();
+  await row(2).getByRole('button', { name: '17番' }).click();
+  await selected(p, 'text', 'コウカ');
+  await p.locator('.check-button').click();
+  await screenshot(p, 'scattered');
+  await p.locator('.review-items').getByRole('button', { name: 'まとめる', exact: true }).click();
+  await p.locator('.toast').filter({ hasText: '「コウカ」の4問を15〜18番にまとめました。' }).waitFor();
+  await range('15〜18番');
+  await focusOn('15番の問題文');
+  assert.deepEqual(await order(), placed(14));
+  assert.equal(await offers.count(), 0);
+  assert(await down.isDisabled());
+  await ready(p);
+  await screenshot(p, 'gathered');
+
+  const { x, y, height } = (await up.boundingBox())!;
+  await p.mouse.move(x + 13, y + height / 2);
+  for (let at = 13; at > 5; at--) {
+    await p.mouse.down();
+    await p.mouse.up();
+    await range(`${at + 1}〜${at + 4}番`);
+    await focusOn('まとめて上へ移動');
+    assert(Math.abs((await up.boundingBox())!.y - y) < 1.5, 'The arrow of a group must stay under the pointer');
+  }
+  assert.deepEqual(await order(), placed(6));
+  await row(5).getByRole('button', { name: '下へ移動' }).click();
+  await range('6〜9番');
+  assert.deepEqual(await order(), placed(5));
+  await up.focus();
+  for (let at = 4; at >= 0; at--) {
+    await p.keyboard.press('Enter');
+    await range(`${at + 1}〜${at + 4}番`);
+  }
+  await focusOn('まとめて下へ移動');
+  assert.deepEqual(await order(), placed(0));
+  const toEnd = p.getByRole('button', { name: '末尾に移動', exact: true });
+  assert.equal(await toEnd.count(), 1);
+  await p.locator('[data-kind=early]').getByRole('button', { name: '1〜4番' }).click();
+  await selected(p, 'text', 'コウカ');
+  await screenshot(p, 'early');
+  await toEnd.click();
+  await p.locator('.toast').filter({ hasText: '同音の問題を15〜18番に移動しました。' }).waitFor();
+  assert.deepEqual(await order(), placed(14));
+  assert.equal(await toEnd.count(), 0);
+  await undo();
+
+  await row(3).getByRole('button', { name: '下へ移動' }).click();
+  await range('1〜3番');
+  assert.equal(await offers.count(), 4);
+  assert.deepEqual(await order(), [...group.slice(0, 3), others[0], group[3], ...others.slice(1)]);
+  for (let steps = 16; steps; steps--) await undo();
+  assert.deepEqual(await order(), before);
+
+  await row(0).locator('textarea').fill('その【シシュ】。');
+  await row(1).locator('textarea').fill('');
+  await row(1).locator('textarea').pressSequentially('あのシシュ');
+  await range('1〜2番');
+  assert.equal(await row(1).locator('textarea').inputValue(), 'あのシシュ');
+  await focusOn('2番の問題文');
+  await p.close();
+  console.log('同音: offer, confirm, links, gathering, moving as one, hopping over, leaving, undo and focus passed.');
+}
+
 async function zooming(p: Page) {
   track(p);
   await openReferenceDraft(p);
@@ -1639,6 +1727,7 @@ try {
       [drafts, { viewport: { width: 1280, height: 800 } }],
       [recovery, { viewport: { width: 1280, height: 800 } }],
       [proofreading, desk],
+      [grouping, desk],
       [zooming, desk],
       [resizing, desk],
       [passageEditing, desk],

@@ -3,7 +3,7 @@ import { kanaNumbers } from '../model/answers.ts';
 import { sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
 import { fieldName } from '../model/kanji.ts';
-import { isJun1, levelOf } from '../model/paper.ts';
+import { isJun1, levelOf, mainKakiCount } from '../model/paper.ts';
 import type { Level, Paper } from '../model/paper.ts';
 import { rowRef, rowsOf } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
@@ -45,7 +45,7 @@ export interface Focus {
 
 export function tabSplit(name: Table, paper: Paper): number | undefined {
   if (name === 'yomi') return 20;
-  if (name === 'kaki') return isJun1(paper) ? undefined : 18;
+  if (name === 'kaki') return isJun1(paper) ? undefined : mainKakiCount(paper);
   return name === 'tairui' ? 5 : undefined;
 }
 
