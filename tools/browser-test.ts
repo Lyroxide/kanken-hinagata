@@ -9,7 +9,7 @@ import { sampleJun1Paper } from '../src/data/sample-jun1.ts';
 import { samplePaper as sitePaper } from '../src/data/sample.ts';
 import { referencePaper } from '../tests/reference.ts';
 import { answerSheet } from '../src/model/answers.ts';
-import { boxChoices } from '../src/model/choices.ts';
+import { boxChoices, yojiBlank } from '../src/model/choices.ts';
 import { parseFile, saveName, serialize } from '../src/model/file.ts';
 import { choiceBoxes, emptyPaper } from '../src/model/paper.ts';
 import type { ChoiceBox, Paper } from '../src/model/paper.ts';
@@ -1350,6 +1350,61 @@ async function resuming(p: Page) {
   console.log('Reloading and switching drafts returns to the question, caret, scroll and zoom of each.');
 }
 
+async function printedIdioms(p: Page) {
+  track(p);
+  await openReferenceDraft(p);
+  await ready(p);
+  await p.locator('.section-link').nth(3).click();
+  const printed = p.locator('.printed');
+  const toggles = p.getByRole('button', { name: '問題用紙と同じ表示', exact: true });
+  const pressed = () => toggles.evaluateAll((all) => all.map((el) => el.getAttribute('aria-pressed')));
+  assert.deepEqual(await pressed(), ['false', 'false']);
+  assert.equal(await printed.count(), 0, 'Whole words are shown until asked otherwise');
+  await toggles.first().click();
+  assert.deepEqual(await pressed(), ['true', 'true']);
+  const expected = referencePaper.yojiKaki.items.map((item, i) => {
+    const { shown } = yojiBlank(item, i);
+    const number = ['１', '２', '３', '４', '５', '６', '７', '８', '９', '１０'][i];
+    return i < 5 ? `（${number}）${shown}` : `${shown}（${number}）`;
+  });
+  assert.deepEqual(await printed.allTextContents(), expected);
+  await screenshot(p, 'printed-idioms');
+
+  const row = p.locator('[data-field="yojiKaki.items.5"]');
+  const word = row.locator('[name=word]');
+  const ink = () => word.evaluate((el) => getComputedStyle(el).color);
+  const hidden = 'rgba(0, 0, 0, 0)';
+  assert.equal(await ink(), hidden);
+  const font = (field: Locator) => field.evaluate((el) => {
+    const { fontFamily, fontSize, fontWeight } = getComputedStyle(el);
+    return { fontFamily, fontSize, fontWeight };
+  });
+  assert.deepEqual(await font(row.locator('.printed')), await font(word), 'The same type as the field');
+  await word.click();
+  assert.notEqual(await ink(), hidden);
+  assert(!await row.locator('.printed').isVisible(), 'The whole word is shown while it is edited');
+  assert.equal(await word.inputValue(), referencePaper.yojiKaki.items[5].word);
+  await word.fill('深山幽谷／深山幽壑');
+  await word.press('Enter');
+  assert.equal(await row.locator('.printed').innerText(), '深山（６）');
+  assert(await row.locator('.printed').isVisible());
+  assert.equal(await ink(), hidden);
+  await word.fill('');
+  await word.press('Enter');
+  assert.equal(await row.locator('.printed').count(), 0, 'An empty field keeps its hint');
+
+  await p.reload();
+  await ready(p);
+  assert.deepEqual(await pressed(), ['true', 'true'], 'The choice is kept');
+  assert.equal(await printed.count(), 9);
+  await toggles.last().click();
+  assert.deepEqual(await pressed(), ['false', 'false']);
+  assert.equal(await printed.count(), 0);
+  assert.notEqual(await ink(), hidden);
+  await p.close();
+  console.log('問1 shows each 四字熟語 as printed, the whole word while it is edited, once switched on.');
+}
+
 async function zooming(p: Page) {
   track(p);
   await openReferenceDraft(p);
@@ -1944,6 +1999,7 @@ try {
       [grouping, desk],
       [navigating, desk],
       [resuming, desk],
+      [printedIdioms, desk],
       [zooming, desk],
       [resizing, desk],
       [passageEditing, desk],

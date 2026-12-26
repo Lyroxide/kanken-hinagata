@@ -195,14 +195,24 @@
 .group-tools svg { width: 15px; height: 15px; }
 .half-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 16px var(--inset) 8px;
-  font-size: 13px;
+  padding: 12px var(--inset) 6px;
   border-bottom: 1px solid var(--faint);
 }
-.half-heading span { font-weight: 400; color: var(--muted); }
-.half-heading b { margin-left: auto; font: 500 15px/1.4 var(--serif); letter-spacing: 1px; color: var(--muted); }
+.half-heading h3 { font-size: 13px; }
+.half-heading h3 span { margin-left: 10px; font-weight: 400; color: var(--muted); }
+.half-toggle {
+  padding: 3px 7px;
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  background: var(--control);
+  font: 500 15px/1.4 var(--serif);
+  color: var(--muted);
+}
+.half-toggle:hover { border-color: var(--control-hover); background: var(--hover); }
+.half-toggle[aria-pressed=true] { color: var(--ink); background: var(--hover); border-color: var(--muted); }
 .question-row:focus-within { background: var(--focus-tint); }
 .question-row:focus-within::before { content: ''; background: var(--accent); width: 2px; position: absolute; inset: 0 auto 0 0; }
 .number-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
@@ -279,6 +289,20 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 
 .answer-entry .add-answer:hover { background: color-mix(in srgb, var(--control), var(--ink) 18%); }
 .answer-entry:is(:hover, :focus-within) .add-answer { visibility: visible; }
 .answer-entry:is(:hover, :focus-within):has(.add-answer) input { padding-right: 30px; }
+.printed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 11px;
+  overflow: hidden;
+  font-size: 15px;
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.printed:has(+ input:focus) { visibility: hidden; }
+.printed + input:not(:focus) { color: transparent; }
 @media (hover: none) {
   .number::before { background: var(--hover); }
   .cell { height: 28px; }
@@ -579,7 +603,7 @@ mark { background: var(--highlight); color: var(--ink); border-radius: 2px; }
   .editor { border-right: none; --inset: 18px; }
   .editor-heading { min-height: 64px; }
   .editor-heading h1 { font-size: 21px; }
-  .field, .short-answer input { font-size: 16px; }
+  .field, .printed, .short-answer input { font-size: 16px; }
   .short-answer input { height: 36px; }
   .reading-bar .field { font-size: 16px; }
   .question-fields > .prompt-footer .reading-bar, .passage-body .reading-bar { --tall: 36px; }

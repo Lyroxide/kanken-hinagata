@@ -3,6 +3,7 @@ import { Fragment } from 'preact';
 import type { TargetedMouseEvent } from 'preact';
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
+import { toFullWidth } from '../layout/cells.ts';
 import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
 import { splitInlineAnswer, splitInlineCorrection } from '../model/edit.ts';
 import { MAX_DUMMIES } from '../model/file.ts';
@@ -18,6 +19,7 @@ import { rowRef } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 import { ChoiceTools } from './choice-order.tsx';
 import { Dialog, IconButton, Notify, Segments, withKeys } from './controls.tsx';
+import { prefix } from './drafts.ts';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { MarkedField, ProseField } from './marked-field.tsx';
@@ -37,10 +39,11 @@ interface FieldProps {
   onValue: (text: string) => void;
   hint?: string;
   answer?: number;
+  printed?: string;
   class?: string;
 }
 
-export function Entry({ name, value, onValue, hint, answer, id, label }: Omit<FieldProps, 'label'> & { id?: string; label?: string }) {
+export function Entry({ name, value, onValue, hint, answer, printed, id, label }: Omit<FieldProps, 'label'> & { id?: string; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const adding = useRef(false);
   useLayoutEffect(() => {
@@ -54,6 +57,7 @@ export function Entry({ name, value, onValue, hint, answer, id, label }: Omit<Fi
   if (answer === undefined) return input;
   return (
     <div class="answer-entry">
+      {printed && <div class="printed" aria-hidden="true">{printed}</div>}
       {input}
       {value.trim() && !/[／/]\s*$/.test(value) && <IconButton class="add-answer" label="別解を追加"
         onMouseDown={(e) => e.preventDefault()} onClick={() => {
@@ -69,12 +73,12 @@ export function Field({ label, class: name = '', ...props }: FieldProps) {
   return <div class={`input-label ${name}`}><label for={id}>{label}</label><Entry id={id} {...props} /></div>;
 }
 
-function Question({ name, paper, change, i }: Props & { i: number }) {
+function Question({ name, paper, change, i, asPrinted }: Props & { i: number; asPrinted: boolean }) {
   const ref = rowRef(name, i);
   const notify = useContext(Notify);
-  const input = (key: string, label: string, value: string, set: (p: Paper, value: string) => void, hint?: string, answer?: number, className?: string) =>
+  const input = (key: string, label: string, value: string, set: (p: Paper, value: string) => void, hint?: string, answer?: number, className?: string, printed?: string) =>
     <Field name={key} label={label} value={value} onValue={(value) => change((p) => set(p, value), ref + key)}
-      hint={hint} answer={answer} class={className} />;
+      hint={hint} answer={answer} printed={printed} class={className} />;
   switch (name) {
     case 'yomi':
     case 'hyogai':
@@ -105,11 +109,15 @@ function Question({ name, paper, change, i }: Props & { i: number }) {
     }
     case 'yojiKaki': {
       const q = paper.yojiKaki.items[i];
+      const { shown, answers } = yojiBlank(q, i);
+      const number = Array.from(String(i + 1), toFullWidth).join('');
+      const printed = yojiHalf(i) === 'first' ? `（${number}）${shown}` : `${shown}（${number}）`;
       return (
         <div class="paired">
-          {input('word', '四字熟語', q.word, (p, value) => p.yojiKaki.items[i].word = value, '漢字四字', 0)}
+          {input('word', '四字熟語', q.word, (p, value) => p.yojiKaki.items[i].word = value, '漢字四字', 0, undefined,
+            asPrinted && q.word.trim() ? printed : undefined)}
           {input('reading', i < 5 ? '前半の読み' : '後半の読み', q.reading, (p, value) => p.yojiKaki.items[i].reading = value,
-            yojiBlank(q, i).answers[0] || 'ひらがな')}
+            answers[0] || 'ひらがな')}
         </div>
       );
     }
@@ -316,8 +324,20 @@ function keepArrowInPlace({ currentTarget, detail: clicks, clientY }: ArrowClick
   });
 }
 
+const idiomViewKey = prefix + 'idiom-view';
+
+function savedAsPrinted() {
+  try { return localStorage.getItem(idiomViewKey) === 'printed'; }
+  catch { return false; }
+}
+
 export function Questions(props: Props & { tab: number; issues: Issues; fonts?: FontStore }) {
   const { name, paper, change, tab, issues } = props;
+  const [asPrinted, setAsPrinted] = useState(savedAsPrinted);
+  const togglePrinted = () => {
+    setAsPrinted(!asPrinted);
+    try { localStorage.setItem(idiomViewKey, asPrinted ? 'full' : 'printed'); } catch {}
+  };
   const { from, to } = rowRange(name, tab, paper);
   const groups = name === 'kaki' && !tab ? homophones(paper.kaki.slice(from, to).map(({ text }) => text)) : [];
   const groupAt = (i: number) => groups.find((group) => includes(group, i));
@@ -349,9 +369,13 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
         const label = name === 'onkun' ? 'アイウエオ'[i] : `${i + 1}番`;
         const flagged = isFlagged(paper, ref);
         return <Fragment key={ref}>
-          {name === 'yojiKaki' && i % 5 === 0 && <h3 class="half-heading">
-            {i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span><b aria-hidden="true">{i ? '〇〇□□' : '□□〇〇'}</b>
-          </h3>}
+          {name === 'yojiKaki' && i % 5 === 0 && <div class="half-heading">
+            <h3>{i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span></h3>
+            <button type="button" class="half-toggle" aria-pressed={asPrinted} aria-label="問題用紙と同じ表示"
+              data-tip={asPrinted ? '四字とも表示' : '問題用紙と同じ表示'} onClick={togglePrinted}>
+              {i ? '〇〇□□' : '□□〇〇'}
+            </button>
+          </div>}
           {group?.start === i && <div class="group-heading">
             <span class="homophone first" />
             <h3 title="同じ読みが続くため、印刷時に一つの括弧でまとまります">同音<span>{i + 1}〜{group.end + 1}番</span></h3>
@@ -374,7 +398,7 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
               </div>
             </div>
             <div class="question-fields">
-              <Question {...props} i={i} />
+              <Question {...props} i={i} asPrinted={asPrinted} />
               <Warnings problems={warnings} />
             </div>
           </div>

@@ -67,7 +67,7 @@ export const SEPARATE = new RegExp(`^[ -~\\u2010-\\u2027\\u3000${JAPANESE}]*$`);
 const graphemes = (text: string): string[] =>
   SEPARATE.test(text) ? text.split('') : Array.from(segmenter.segment(text), ({ segment }) => segment);
 
-const toFullWidth = (c: string) => (c === '~' ? '〜' : c.length === 1 && c >= '!' && c <= '~' ? String.fromCharCode(c.charCodeAt(0) + 0xfee0) : c);
+export const toFullWidth = (c: string) => (c === '~' ? '〜' : c.length === 1 && c >= '!' && c <= '~' ? String.fromCharCode(c.charCodeAt(0) + 0xfee0) : c);
 
 export function glyphsOf(text: string, font: FontId, fonts: Fonts): Glyph[] {
   return graphemes(text).map((grapheme) => glyphOf(grapheme, font, fonts));
