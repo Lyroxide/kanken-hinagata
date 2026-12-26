@@ -5,25 +5,28 @@ import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { placesOf } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
+import { isConfirmed } from '../model/confirm.ts';
 import type { Misplaced } from '../model/homophones.ts';
 import type { KanjiIssue } from '../model/kanji.ts';
 import type { Overlap, Place } from '../model/overlaps.ts';
+import type { Paper } from '../model/paper.ts';
 import { isVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
+import { Comparison } from './comparison.tsx';
 import { IconButton } from './controls.tsx';
 
 export type Issues = Map<string, Problem[]>;
 export type FieldRange = Pick<Place, 'field' | 'start' | 'end'>;
 export const JumpToPlace = createContext<(place: Place) => void>(() => {});
-export const ConfirmIssue = createContext<(problem: Problem, confirmed: boolean) => void>(() => {});
+export const ConfirmIssue = createContext<(problem: Problem, confirmed: boolean, at?: Place) => void>(() => {});
 export const RegroupHomophones = createContext<(misplaced: Misplaced) => void>(() => {});
 export const AskToConvert = createContext<(variant: Variant) => void>(() => {});
 
-export function issuesByRef(problems: Problem[]): Issues {
+export function issuesByRef(paper: Paper, problems: Problem[]): Issues {
   const issues: Issues = new Map();
   for (const p of problems) {
     if (p.level !== 'warning') continue;
-    const refs = new Set(placesOf(p)?.map((place) => place.ref) ?? [p.ref]);
+    const refs = new Set(placesOf(p)?.filter((place) => !isConfirmed(paper, p, place)).map((place) => place.ref) ?? [p.ref]);
     for (const ref of refs) {
       const list = issues.get(ref);
       if (list) list.push(p);
@@ -33,10 +36,10 @@ export function issuesByRef(problems: Problem[]): Issues {
   return issues;
 }
 
-export function ConfirmButton({ problem, compact }: { problem: Problem; compact?: boolean }) {
+export function ConfirmButton({ problem, compact, place }: { problem: Problem; compact?: boolean; place?: Place }) {
   const confirm = useContext(ConfirmIssue);
   if (!problem.confirmKey) return null;
-  if (compact) return <IconButton class="confirm-issue" label="確認済みにする" onClick={() => confirm(problem, true)}><Check /></IconButton>;
+  if (compact) return <IconButton class="confirm-issue" label="確認済みにする" onClick={() => confirm(problem, true, place)}><Check /></IconButton>;
   return <button type="button" class="text-tool confirm-issue" aria-label="確認済みにする" onClick={() => confirm(problem, true)}>
     <Check /><span class="label">確認済みにする</span>
   </button>;
@@ -47,34 +50,50 @@ interface PlacesWarningProps {
   icon: LucideIcon;
   message: string;
   places: Place[];
+  paper?: Paper;
   listed?: number;
   children?: ComponentChildren;
 }
 
-function PlacesWarning({ kind, icon: Icon, message, places, listed = places.length, children }: PlacesWarningProps) {
+function PlacesWarning({ kind, icon: Icon, message, places, paper, listed = places.length, children }: PlacesWarningProps) {
   const jump = useContext(JumpToPlace);
   const [expanded, setExpanded] = useState(false);
-  const link = (place: Place) => (
-    <button type="button" onClick={() => jump(place)}>{place.label}<ChevronRight /></button>
-  );
+  const [preview, setPreview] = useState<{ index: number; trigger: HTMLButtonElement } | null>(null);
+  const show = (trigger: HTMLButtonElement, index: number) => {
+    if (!paper) return jump(places[index]);
+    setPreview(preview?.trigger === trigger ? null : { index, trigger });
+  };
+  const links = (from: number, to?: number) => <div class="related-fields">
+    {places.slice(from, to).map((place, i) => (
+      <button type="button" aria-expanded={paper && preview?.index === from + i}
+        onClick={(e) => show(e.currentTarget, from + i)}>{place.label}<ChevronRight /></button>
+    ))}
+  </div>;
+  const selected = preview && places[preview.index];
   return (
     <div class="overlap-warning" data-kind={kind}>
-      <Icon />
-      <div>
-        <p>{message}</p>
-        <div class="related-fields">{places.slice(0, listed).map(link)}</div>
+      {paper && places.length ? <button type="button" class="compare-trigger" aria-expanded={!!selected} onClick={(e) => show(e.currentTarget, 0)}>
+        <Icon /><span>{message}</span>
+      </button> : <><Icon /><p>{message}</p></>}
+      {places.length > 0 && <div class="issue-places">
+        {links(0, listed)}
         {places.length > listed && <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
           <summary>ほか{places.length - listed}か所</summary>
-          {expanded && <div class="related-fields">{places.slice(listed).map(link)}</div>}
+          {expanded && links(listed)}
         </details>}
-      </div>
+      </div>}
       <div class="issue-actions">{children}</div>
+      {paper && selected && <Comparison paper={paper} trigger={preview.trigger} place={selected}
+        close={() => setPreview(null)} jump={jump} />}
     </div>
   );
 }
 
-export function OverlapWarning({ issue, children }: { issue: Overlap; children?: ComponentChildren }) {
-  return <PlacesWarning {...issue} icon={issue.kind === 'clue' ? Lightbulb : Repeat2} listed={3}>{children}</PlacesWarning>;
+function OverlapWarning({ issue, paper, at, children }: {
+  issue: Overlap; paper: Paper; at: string; children?: ComponentChildren;
+}) {
+  const places = issue.places.filter((place) => place.ref !== at);
+  return <PlacesWarning {...issue} paper={paper} places={places} icon={issue.kind === 'clue' ? Lightbulb : Repeat2} listed={3}>{children}</PlacesWarning>;
 }
 
 const regroupings = {
@@ -152,12 +171,14 @@ export function selectField(row: HTMLElement, issue: FieldRange) {
   return true;
 }
 
-export function Warnings({ problems }: { problems?: Problem[] }) {
+export function Warnings({ paper, issues, at }: { paper: Paper; issues: Issues; at: string }) {
   const [expanded, setExpanded] = useState(false);
   const convert = useContext(AskToConvert);
+  const problems = issues.get(at);
   if (!problems?.length) return null;
-  const confirm = (p: Problem) => <ConfirmButton problem={p} compact />;
-  const item = (p: Problem) => p.overlap ? <OverlapWarning issue={p.overlap}>{confirm(p)}</OverlapWarning>
+  const confirm = (p: Problem) => <ConfirmButton problem={p} compact
+    place={p.overlap?.places.find((place) => place.ref === at && !isConfirmed(paper, p, place))} />;
+  const item = (p: Problem) => p.overlap ? <OverlapWarning key={p.confirmKey} paper={paper} at={at} issue={p.overlap}>{confirm(p)}</OverlapWarning>
     : p.misplaced ? <MisplacedWarning issue={p.misplaced}>{confirm(p)}</MisplacedWarning> : p.kanji ? (
     <div class="kanji-warning">
       <button type="button" class="kanji-issue" onClick={(e) => {

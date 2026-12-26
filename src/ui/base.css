@@ -346,8 +346,8 @@ dialog::backdrop { background: var(--scrim); }
   .review-count { padding: 12px; }
   .review-count .segments { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .review-count .segments button { min-height: 34px; padding-inline: 1px; font-size: 12px; white-space: nowrap; }
-  .review-items .confirm-issue { width: 32px; height: 32px; flex: none; justify-content: center; border: 1px solid var(--line); border-radius: 50%; }
-  .review-items .confirm-issue .label { display: none; }
+  .review-items :is(.review-row, .issue-actions) .confirm-issue { width: 32px; height: 32px; flex: none; justify-content: center; border: 1px solid var(--line); border-radius: 50%; }
+  .review-items :is(.review-row, .issue-actions) .confirm-issue .label { display: none; }
 }
 .review-count span, .review-items .warning { color: var(--warn); }
 .review-items .flagged { color: var(--later); }
@@ -370,19 +370,54 @@ dialog::backdrop { background: var(--scrim); }
 .review-target span:first-child { font-size: 12px; font-weight: 500; }
 .review-target svg { grid-column: 2; grid-row: 1 / span 2; }
 .review-items .missing, .review-items svg { color: var(--muted); }
+.review:has(.review-conflict) { margin-block: max(18px, 22.5dvh - 80px) auto; }
+.review-conflict { border-top: 1px solid var(--line); }
+.conflict-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 13px 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  color: var(--warn);
+}
+.conflict-heading svg:first-child { color: inherit; width: 16px; }
+.conflict-heading small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.conflict-heading[aria-expanded=true] { background: var(--warning-tint); }
+.conflict-heading[aria-expanded=true] svg:last-child { transform: rotate(90deg); }
+.conflict-heading:hover { background: var(--hover); }
+.conflict-heading:focus-visible { outline-offset: -2px; }
+.review-conflict .comparison-question { margin: 0 18px 0 43px; padding-block: 5px 8px; }
+.review-conflict .comparison-question + .comparison-question { border-top: 1px solid var(--faint); }
+.review-conflict dl { display: flex; flex-wrap: wrap; gap: 2px 22px; margin: 0; }
+.review-conflict .comparison-field { grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.review-conflict footer { display: flex; justify-content: end; padding: 4px 18px 8px; border-top: 1px solid var(--faint); }
 .overlap-warning {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 7px;
+  column-gap: 7px;
   color: var(--warn);
   padding-block: 4px;
   line-height: 1.6;
 }
-.overlap-warning > svg { width: 15px; height: 15px; margin-top: 3px; color: inherit; }
+.overlap-warning > svg, .compare-trigger svg { width: 15px; height: 15px; margin-top: 3px; color: inherit; }
+.compare-trigger {
+  grid-column: 1 / 3;
+  display: grid;
+  grid-template-columns: subgrid;
+  text-align: left;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+.compare-trigger:hover span, .compare-trigger[aria-expanded=true] span { text-decoration: underline; text-underline-offset: 3px; }
+.issue-places { grid-column: 2; }
 .review-items .overlap-warning { padding: 12px 12px 12px 20px; border-top: 1px solid var(--faint); font-size: 13px; }
 .overlap-warning summary { width: fit-content; cursor: pointer; font-size: 12px; padding-block: 4px; color: var(--muted); }
-.issue-actions { display: flex; align-items: center; gap: 4px; }
+.issue-actions { grid-column: 3; grid-row: 1 / 3; display: flex; align-items: center; gap: 4px; }
 .issue-actions .regroup { height: 26px; border: 1px solid var(--line); background: var(--control); color: var(--link); font-weight: 600; }
 .related-fields { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .related-fields button {
@@ -394,9 +429,45 @@ dialog::backdrop { background: var(--scrim); }
   min-height: 28px;
   gap: 2px;
 }
-.related-fields button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.related-fields button:hover, .related-fields button[aria-expanded=true] { text-decoration: underline; text-underline-offset: 3px; }
 .related-fields button svg { color: inherit; height: 13px; width: 13px; }
 @media (pointer: coarse) { .related-fields button { min-height: 36px; } }
+.comparison {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(352px, calc(100% - 20px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 3px 8px #0001, 0 12px 36px var(--shadow);
+}
+.comparison > .icon-button { position: absolute; right: 6px; top: 6px; }
+.comparison > .icon-button::after { display: none; }
+.comparison header { min-height: 46px; padding: 6px 42px 6px 14px; background: var(--subtle); }
+.comparison-question header { display: flex; align-items: center; gap: 6px; }
+.comparison-question h3 { flex: 1; font-size: 13px; }
+.comparison-question .text-tool { color: var(--link); font-weight: 600; }
+.comparison-question .text-tool svg { color: inherit; }
+.comparison-question .confirm-place { width: 120px; color: var(--muted); font-weight: 500; }
+.comparison-question .confirm-place[aria-pressed=true] { background: var(--done-tint); color: var(--success); }
+.comparison dl { display: grid; gap: 8px; margin: 0; padding: 12px 14px 16px; }
+.comparison-field { display: grid; grid-template-columns: 4em 1fr; align-items: baseline; gap: 10px; font-size: 12px; }
+.comparison-field dt { color: var(--muted); }
+.comparison-field dd { margin: 0; font: 500 16px/1.65 var(--serif); }
+@media (max-width: 560px) {
+  .conflict-heading { padding: 10px 12px; gap: 6px; }
+  .review-conflict .comparison-question { margin-inline: 14px; }
+  .comparison-question .confirm-place { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 50%; }
+  .comparison-question .confirm-place .label { display: none; }
+  .review-conflict footer { padding-inline: 14px; }
+  .comparison dl { gap: 4px; padding-block: 8px; }
+}
 .compare-glyphs { display: flex; align-items: center; gap: 8px; padding: 0 20px 12px; }
 .compare-glyphs b { font: 400 28px/1.3 "Moshi Print", var(--serif); user-select: all; }
 .compare-glyphs .codepoints { display: grid; font: 12px/1.4 monospace; color: var(--muted); }

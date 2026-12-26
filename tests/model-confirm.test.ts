@@ -2,7 +2,10 @@ import { expect, test } from 'vitest';
 import { checkPaper, progress } from '../src/model/check.ts';
 import type { Problem } from '../src/model/check.ts';
 import { isConfirmed, remapConfirmed, setConfirmed, unconfirmed } from '../src/model/confirm.ts';
+import { parseFile, serialize } from '../src/model/file.ts';
+import { emptyPaper } from '../src/model/paper.ts';
 import type { Paper } from '../src/model/paper.ts';
+import { moveRows } from '../src/model/rows.ts';
 import { referencePaper } from './reference.ts';
 
 const swap = (i: number, j: number) => (n: number) => n === i ? j : n === j ? i : n;
@@ -65,6 +68,49 @@ test('confirmed warnings follow their questions', () => {
   expect(isConfirmed(paper, moved)).toBe(true);
   remapConfirmed(paper, 'yomi', (n) => n === 5 ? -1 : n > 5 ? n - 1 : n);
   expect(paper.confirmed).toHaveLength(1);
+});
+
+test('an individual confirmation follows its question, and checking the last one closes the conflict', () => {
+  const paper = structuredClone(referencePaper);
+  paper.yomi[4] = { ...paper.yomi[3] };
+  const problem = find(paper, '重複');
+  const [first, second] = problem.overlap!.places;
+  setConfirmed(paper, problem, true, first);
+  setConfirmed(paper, problem, true, first);
+  expect(paper.confirmed).toHaveLength(1);
+  expect(isConfirmed(paper, problem, first)).toBe(true);
+  expect(isConfirmed(paper, problem, second)).toBe(false);
+  expect(unconfirmed(paper, [problem])).toEqual([problem]);
+
+  const restored = parseFile(serialize(paper)).paper;
+  moveRows(restored, 'yomi', swap(3, 12));
+  const moved = find(restored, '重複');
+  const [pending, checked] = moved.overlap!.places;
+  expect(checked.ref).toBe('yomi.12');
+  expect(isConfirmed(restored, moved, checked)).toBe(true);
+  expect(isConfirmed(restored, moved, pending)).toBe(false);
+  setConfirmed(restored, moved, true, pending);
+  expect(restored.confirmed).toEqual([moved.confirmKey]);
+  expect(unconfirmed(restored, [moved])).toEqual([]);
+
+  setConfirmed(restored, moved, false, checked);
+  expect(isConfirmed(restored, moved, checked)).toBe(false);
+  expect(isConfirmed(restored, moved, pending)).toBe(true);
+  setConfirmed(restored, moved, false);
+  expect(restored.confirmed).toBeUndefined();
+});
+
+test('different occurrences in one passage can be checked independently', () => {
+  const paper = emptyPaper();
+  paper.passages[0].body = '【カガリビ｜篝火】を焚く。篝火を消す。';
+  const problem = find(paper, '答え「篝火」');
+  const [answer, clue] = problem.overlap!.places;
+  expect(answer.ref).toBe(clue.ref);
+  setConfirmed(paper, problem, true, answer);
+  expect(isConfirmed(paper, problem, answer)).toBe(true);
+  expect(isConfirmed(paper, problem, clue)).toBe(false);
+  setConfirmed(paper, problem, true);
+  expect(paper.confirmed).toEqual([problem.confirmKey]);
 });
 
 test('passages meant to have fewer marks are complete, in whatever order', () => {

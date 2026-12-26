@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { changedRefs } from '../model/changes.ts';
 import { placesOf, progress, sectionFor } from '../model/check.ts';
 import type { Section } from '../model/check.ts';
-import { setConfirmed, unconfirmed } from '../model/confirm.ts';
+import { isConfirmed, setConfirmed, unconfirmed } from '../model/confirm.ts';
 import { toggleFlag } from '../model/flags.ts';
 import { gatherHomophones, lengthOf, moveGroupsToEnd } from '../model/homophones.ts';
 import type { Misplaced } from '../model/homophones.ts';
@@ -67,7 +67,7 @@ export function App() {
     [state.proof, paper]);
   const lastProofProblems = state.proof?.problems ?? allProblems;
   const problems = useMemo(() => unconfirmed(paper, allProblems), [paper, allProblems]);
-  const issues = useMemo(() => issuesByRef(problems), [problems]);
+  const issues = useMemo(() => issuesByRef(paper, problems), [paper, problems]);
   const warned = new Set([...issues.keys()].map(sectionFor));
   const blocked = new Set(problems.filter((p) => p.blocksPrint).map((p) => p.section));
   const counts = useMemo(() => progress(paper, problems), [paper, problems]);
@@ -104,7 +104,9 @@ export function App() {
   };
   const visit: Visit = (problem, range) => {
     setReview((place) => ({ ...place, current: problem }));
-    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji } : placesOf(problem)?.[0]);
+    const places = placesOf(problem);
+    const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji }
+      : places?.find((at) => !isConfirmed(paper, problem, at)) ?? places?.[0]);
     jump(place?.ref ?? problem.ref, undefined, place);
   };
   const jump = (ref: string, answer?: number, issue?: FieldRange) => {
@@ -221,7 +223,7 @@ export function App() {
   const navigate = (name: Section) => go({ section: name, tab: 0 });
   return <PaperLevel.Provider value={levelOf(paper)}><AskToConvert.Provider value={(asked) => setModal({ asked })}>
   <JumpToPlace.Provider value={(place) => jump(place.ref, undefined, place)}><Notify.Provider value={notify}>
-  <ConfirmIssue.Provider value={(problem, confirmed) => change((p) => setConfirmed(p, problem, confirmed))}>
+  <ConfirmIssue.Provider value={(problem, confirmed, at) => change((p) => setConfirmed(p, problem, confirmed, at))}>
   <RegroupHomophones.Provider value={regroup}>
     <div class={`application${menu ? ' menu-open' : ''}${previewing ? ' previewing' : ''}`}>
       <header class="app-header">

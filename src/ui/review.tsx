@@ -1,16 +1,19 @@
-import { ArrowDown, ArrowUp, BookmarkX, Check, ChevronRight, CircleAlert, CircleCheck, ListChecks, Replace, RotateCcw, X } from 'lucide-preact';
-import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import {
+  ArrowDown, ArrowUp, BookmarkX, Check, ChevronRight, CircleAlert, CircleCheck, Lightbulb, ListChecks, Repeat2, Replace, RotateCcw, X,
+} from 'lucide-preact';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { sectionFor } from '../model/check.ts';
 import type { Problem } from '../model/check.ts';
 import { isConfirmed } from '../model/confirm.ts';
 import { isFlagged } from '../model/flags.ts';
 import { parseMarkup } from '../model/markup.ts';
-import type { Paper } from '../model/paper.ts';
+import type { ConfirmKey, Paper } from '../model/paper.ts';
 import { columnsOf, rowsOf } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
 import { isVariant } from '../model/variants.ts';
+import { ComparisonQuestion } from './comparison.tsx';
 import { Dialog, IconButton, Segments } from './controls.tsx';
-import { ConfirmButton, ConfirmIssue, JumpToPlace, KanjiComparison, MisplacedWarning, OverlapWarning } from './issues.tsx';
+import { ConfirmButton, ConfirmIssue, JumpToPlace, KanjiComparison, MisplacedWarning } from './issues.tsx';
 import type { FieldRange } from './issues.tsx';
 import { fieldLabel, questionsIn, sections } from './sections.ts';
 
@@ -45,10 +48,11 @@ export const flaggedQuestions = (paper: Paper) => questionsIn(paper).filter((ref
 export interface ReviewPlace {
   filter: Category;
   scroll: number;
+  expanded: Set<ConfirmKey>;
   current: Problem | null;
 }
 
-export const reviewStart: ReviewPlace = { filter: 'all', scroll: 0, current: null };
+export const reviewStart: ReviewPlace = { filter: 'all', scroll: 0, expanded: new Set(), current: null };
 
 export type Visit = (problem: Problem, range?: FieldRange & { ref: string }) => void;
 
@@ -67,10 +71,18 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
   const confirm = useContext(ConfirmIssue);
   const items = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState(() => listed(allProblems, paper, place.filter).length ? place.filter : 'all');
+  const [expanded, setExpanded] = useState(place.expanded);
+  const toggle = (key: ConfirmKey) => {
+    const next = new Set(expanded);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setExpanded(next);
+  };
   const list = (key: Category) => listed(allProblems, paper, key);
   const shown = list(filter);
-  useLayoutEffect(() => { if (items.current && filter === place.filter) items.current.scrollTop = place.scroll; }, []);
-  const remember = () => setPlace({ ...place, filter, scroll: items.current?.scrollTop ?? 0 });
+  // The list has no scroll range until Dialog calls showModal().
+  useEffect(() => { if (items.current && filter === place.filter) items.current.scrollTop = place.scroll; }, []);
+  const remember = () => setPlace({ ...place, filter, expanded, scroll: items.current?.scrollTop ?? 0 });
   const leave = (task: () => void) => () => {
     remember();
     task();
@@ -93,15 +105,50 @@ export function Review({ allProblems, paper, place, setPlace, visit, close, conv
             <button class="button" onClick={leave(convert)}><Replace /><span class="label">標準字体に変換</span></button>
           </div>}
           {shown.map((p) => {
+            if (p.overlap) {
+              const { kind, message, places } = p.overlap;
+              const key = p.confirmKey!;
+              const open = expanded.has(key);
+              const checked = places.filter((at) => isConfirmed(paper, p, at));
+              const allChecked = filter === 'confirmed';
+              return <div class="review-conflict" key={key} data-kind={kind}>
+                <button type="button" class="conflict-heading" aria-expanded={open} onClick={(e) => {
+                  const conflict = e.currentTarget.parentElement!;
+                  toggle(key);
+                  if (!open) requestAnimationFrame(() => conflict.scrollIntoView({ block: 'nearest' }));
+                }}>
+                  {kind === 'clue' ? <Lightbulb /> : <Repeat2 />}
+                  <span>{message}</span>
+                  <small>{checked.length && !allChecked ? `残り${places.length - checked.length}` : places.length}か所</small>
+                  <ChevronRight />
+                </button>
+                {open && <>
+                  {places.map((place) => {
+                    const done = checked.includes(place);
+                    const label = done ? '確認済みを取り消す' : '確認済みにする';
+                    return <ComparisonQuestion paper={paper} place={place} jump={(at) => show(p, at)}>
+                      <button type="button" class="text-tool confirm-place" aria-pressed={done} aria-label={label}
+                        title={label} onClick={() => confirm(p, !done, place)}>
+                        {done ? <CircleCheck /> : <Check />}<span class="label">{done ? '確認済み' : label}</span>
+                      </button>
+                    </ComparisonQuestion>;
+                  })}
+                  {places.length > 1 && <footer>
+                    <button type="button" class="text-tool" onClick={() => confirm(p, !allChecked)}>
+                      {allChecked ? <RotateCcw /> : <Check />}<span class="label">{allChecked ? 'すべて戻す' : 'すべて確認済みにする'}</span>
+                    </button>
+                  </footer>}
+                </>}
+              </div>;
+            }
             const action = filter === 'confirmed'
               ? <button class="text-tool" onClick={() => confirm(p, false)}><RotateCcw /><span class="label">戻す</span></button>
               : p.level === 'flagged'
                 ? <button class="text-tool" onClick={() => unflag(p.ref)}><BookmarkX /><span class="label">外す</span></button>
                 : <ConfirmButton problem={p} />;
-            if (p.overlap || p.misplaced) return (
+            if (p.misplaced) return (
               <JumpToPlace.Provider value={(at) => show(p, at)}>
-                {p.overlap && <OverlapWarning issue={p.overlap}>{action}</OverlapWarning>}
-                {p.misplaced && <MisplacedWarning issue={p.misplaced}>{action}</MisplacedWarning>}
+                <MisplacedWarning issue={p.misplaced}>{action}</MisplacedWarning>
               </JumpToPlace.Provider>
             );
             return (
@@ -159,7 +206,8 @@ export function ReviewSteps({ allProblems, paper, place: { filter, current }, vi
         {problem ? <>{problem.blocksPrint && <CircleAlert />}{problem.message}</> : <><Check />{list.length ? 'この項目は解消しました。' : 'すべて確認しました。'}</>}
       </p>
       <div>
-        {problem?.confirmKey && filter !== 'confirmed' && <IconButton label="確認済みにして次へ" onClick={() => {
+        {problem?.confirmKey && filter !== 'confirmed' && <IconButton
+          label={problem.overlap ? 'すべて確認済みにして次へ' : '確認済みにして次へ'} onClick={() => {
           confirm(problem, true);
           if (next) visit(next);
         }}><Check /></IconButton>}

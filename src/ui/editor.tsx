@@ -34,7 +34,7 @@ function Cover({ paper, change, issues }: { paper: Paper; change: Change; issues
         <div data-field={`meta.${key}`}>
           <Field name={key} label={label} value={paper.meta[key]} hint={hint ?? `第１回　${defaultTitle(paper)}`}
             onValue={(value) => change((p) => p.meta[key] = value, `meta.${key}`)} />
-          <Warnings problems={issues.get(`meta.${key}`)} />
+          <Warnings paper={paper} issues={issues} at={`meta.${key}`} />
         </div>
       ))}
     </div>

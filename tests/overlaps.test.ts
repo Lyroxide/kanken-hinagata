@@ -29,7 +29,7 @@ test('a reading can give away a different writing question, even across spelling
   const [answer, reading] = issue.overlap!.places;
   expect(select(p.kaki[3].answer, answer)).toBe('繫留');
   expect(select(inlineText(text).text, reading)).toBe('繋\u{e0100}留');
-  const byRow = issuesByRef(problems);
+  const byRow = issuesByRef(p, problems);
   expect(byRow.get('yomi.24')).toEqual([issue]);
   expect(byRow.get('kaki.3')).toEqual([issue]);
   expect(serialize(p)).toBe(original);

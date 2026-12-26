@@ -286,7 +286,7 @@ function Dummies({ name, paper, change, issues }: Props & { issues: Issues }) {
                 remapNotes(p, `${name}.dummies`, move);
               })}><X /></IconButton>}
             </div>
-            <Warnings problems={issues.get(ref)} />
+            <Warnings paper={paper} issues={issues} at={ref} />
           </div>
         );
       })}
@@ -364,7 +364,6 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
       {Array.from({ length: to - from }, (_, index) => {
         const i = from + index;
         const ref = rowRef(name, i);
-        const warnings = issues.get(ref);
         const group = groupAt(i);
         const label = name === 'onkun' ? 'アイウエオ'[i] : `${i + 1}番`;
         const flagged = isFlagged(paper, ref);
@@ -399,7 +398,7 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
             </div>
             <div class="question-fields">
               <Question {...props} i={i} asPrinted={asPrinted} />
-              <Warnings problems={warnings} />
+              <Warnings paper={paper} issues={issues} at={ref} />
             </div>
           </div>
         </Fragment>;

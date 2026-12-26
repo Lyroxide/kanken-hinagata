@@ -91,7 +91,7 @@ export function PassageEditor({ tab, paper, change, switchTab, issues }: Props &
       </div>
       <ProseField name="source" label="出典" source={article.source} placeholder="著者名「作品名」"
         onChange={(value, typing) => change((p) => p.passages[tab].source = value, typing ? ref + '.source' : undefined)} />
-      <Warnings problems={issues.get(ref)} />
+      <Warnings paper={paper} issues={issues} at={ref} />
       <div class="passage-body">
         <MarkedField key={tab} source={article.body} label={`文章${letter}の本文`} placeholder="本文"
           marks={{ labels, active: pointed ?? entered, point, enter, added: (mark, caret) => added.current = { mark, caret, focus: true } }}
