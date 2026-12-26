@@ -27,7 +27,7 @@ interface Asked {
 type ProseName = 'source' | 'meaning' | 'first' | 'second' | 'text';
 const NEXT: Partial<Record<ProseName, string>> = { source: 'body', first: 'second' };
 
-interface Props {
+export interface MarkedProps {
   name?: ProseName;
   source: string;
   label: string;
@@ -38,6 +38,7 @@ interface Props {
   tool?: FieldTool;
   wrong?: string;
   marks?: MarkLinks;
+  floatingTools?: boolean;
 }
 
 export interface FieldTool {
@@ -45,6 +46,7 @@ export interface FieldTool {
   title: string;
   icon: ComponentChildren;
   disabled?: boolean;
+  showAtCaret?: boolean;
   run: (text: string, range: Range) => { text: string; caret: number } | void;
 }
 
@@ -60,10 +62,11 @@ const captions = { ruby: 'ふりがな', kaki: '書き取り', yomi: '読み' };
 const RUBY_KEYS = 'Ctrl+Shift+F';
 const PASSAGE_KEYS = { kaki: 'Ctrl+U', yomi: 'Ctrl+I' };
 const SHOWN_RUBY = 12;
+const TOOL_GAP = 8;
 const KANJI = /\p{Script=Han}/u;
 const mixesKana = (word: string) => KANJI.test(word) && /\p{Script=Hiragana}/u.test(word);
 
-export function ProseField(props: Pick<Props, 'source' | 'label' | 'placeholder' | 'onChange' | 'tool' | 'wrong'> & { name: ProseName }) {
+export function ProseField(props: Pick<MarkedProps, 'source' | 'label' | 'placeholder' | 'onChange' | 'tool' | 'wrong'> & { name: ProseName }) {
   return <div class="prose-field"><span>{props.label}</span><MarkedField {...props} /></div>;
 }
 
@@ -108,7 +111,33 @@ const holds = ({ part, start, end }: Annotation, range: Range) => {
 };
 const meets = (a: Range, b: Range) => a.start < b.end && b.start < a.end;
 
-export function MarkedField({ source, label, name, style, placeholder, onChange, children, tool, wrong = '', marks }: Props) {
+export function characterRect(mirror: Element, offset: number): DOMRect | undefined {
+  const nodes = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT);
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    const length = node.textContent!.length;
+    if (offset >= length) { offset -= length; continue; }
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.setEnd(node, Math.min(length, offset + 1));
+    return range.getBoundingClientRect();
+  }
+}
+
+function placeAboveOrBelow(tools: HTMLElement, mirror: HTMLElement, { start, end }: Range) {
+  const field = mirror.getBoundingClientRect();
+  const list = mirror.closest('.form-scroll')!.getBoundingClientRect();
+  const first = characterRect(mirror, start) ?? characterRect(mirror, start - 1) ?? field;
+  const last = end > start && characterRect(mirror, end - 1) || first;
+  const middle = first.top === last.top ? (first.left + last.right) / 2 : field.left + field.width / 2;
+  const { offsetWidth: width, offsetHeight: height } = tools;
+  const left = Math.max(field.left, Math.min(middle - width / 2, list.left + mirror.closest('.form-scroll')!.clientWidth - TOOL_GAP - width));
+  const systemMenuOpensAbove = !matchMedia('(hover: hover)').matches;
+  const above = field.top - height >= list.top && !systemMenuOpensAbove;
+  tools.style.left = `${left - field.left}px`;
+  tools.style.top = `${above ? -height : field.height}px`;
+}
+
+export function MarkedField({ source, label, name, style, placeholder, onChange, children, tool, wrong = '', marks, floatingTools }: MarkedProps) {
   const notify = useContext(Notify);
   const area = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -116,6 +145,8 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   const [asked, setAsked] = useState<Asked | null>(null);
   const [focused, setFocused] = useState(false);
   const [touched, setTouched] = useState<Touched>(null);
+  const [selecting, setSelecting] = useState(false);
+  const floating = useRef<HTMLDivElement>(null);
   const [composition, setComposition] = useState<string | null>(null);
   const restore = useRef<Range | null>(null);
   const composing = useRef(false);
@@ -142,6 +173,7 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
     setTouched(part ? part.kind === 'mark' ? part.style : 'ruby'
       : !text.trim() || text.includes('\n') || mixesKana(text) ? null
       : annotations.some((a) => meets(a, range)) ? 'mixed' : 'text');
+    setSelecting(!!text && text !== value);
   };
   const follow = useRef(touch);
   follow.current = touch;
@@ -249,6 +281,30 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
       </button>
     );
   };
+  const readingBar = asking && <ReadingBar key={`${asking.mode} ${asking.range.start}`} {...asking}
+    apply={(reading) => apply(asking.mode, asking.range, reading)}
+    cancel={() => {
+      restore.current = asking.range;
+      setAsked(null);
+    }}
+    leave={() => setAsked(null)} />;
+  const formatTools = (
+    <div class="format-tools" ref={tools} onFocusOut={({ relatedTarget }) => {
+      if (relatedTarget !== area.current && !(relatedTarget instanceof Node && tools.current?.contains(relatedTarget))) setFocused(false);
+    }}>
+      {tool && <button type="button" class="text-tool" disabled={tool.disabled} title={tool.title}
+        onMouseDown={(e) => e.preventDefault()} onClick={() => runTool(tool)}>{tool.icon}<span class="label">{tool.label}</span></button>}
+      {style ? button(style, '傍線', <Underline />) : passage && <>
+        {button('kaki', '書き取り', <Underline />)}
+        {button('yomi', '読み', <Waves />)}
+      </>}
+      {button('ruby', 'ふりがな', <Languages />)}
+    </div>
+  );
+  const floats = floatingTools && (!!asking || (focused && (!!touched || selecting || (!!tool?.showAtCaret && !tool.disabled))));
+  useLayoutEffect(() => {
+    if (floats) placeAboveOrBelow(floating.current!, mirror.current!, asking?.range ?? selection());
+  });
   let markNumber = 0;
   return (
     <>
@@ -303,30 +359,12 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
               if (value) format(mode);
             }
           }} />
+        {floats && <div class="floating-tools" ref={floating}>{readingBar ?? formatTools}</div>}
       </div>
+      {!floatingTools && <>
       <RubyList words={annotations.filter(({ part }) => part.kind === 'ruby')} edit={(range) => format('ruby', range)} />
-      <div class="prompt-footer">
-        {asking ? <ReadingBar key={`${asking.mode} ${asking.range.start}`} {...asking}
-          apply={(reading) => apply(asking.mode, asking.range, reading)}
-          cancel={() => {
-            restore.current = asking.range;
-            setAsked(null);
-          }}
-          leave={() => setAsked(null)} /> : <>
-          {children}
-          <div class="format-tools" ref={tools} onFocusOut={({ relatedTarget }) => {
-            if (relatedTarget !== area.current && !(relatedTarget instanceof Node && tools.current?.contains(relatedTarget))) setFocused(false);
-          }}>
-            {tool && <button type="button" class="text-tool" disabled={tool.disabled} title={tool.title}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => runTool(tool)}>{tool.icon}<span class="label">{tool.label}</span></button>}
-            {style ? button(style, '傍線', <Underline />) : passage && <>
-              {button('kaki', '書き取り', <Underline />)}
-              {button('yomi', '読み', <Waves />)}
-            </>}
-            {button('ruby', 'ふりがな', <Languages />)}
-          </div>
-        </>}
-      </div>
+      <div class="prompt-footer">{readingBar ?? <>{children}{formatTools}</>}</div>
+      </>}
     </>
   );
 }

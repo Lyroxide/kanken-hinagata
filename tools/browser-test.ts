@@ -1411,6 +1411,188 @@ async function navigating(p: Page) {
   console.log('Question strip, tab counts, next empty field, flags that follow their questions, and their list passed.');
 }
 
+async function listing(p: Page) {
+  track(p);
+  await openReferenceDraft(p);
+  await ready(p);
+  const paper = referencePaper;
+  const button = (name: string) => p.getByRole('button', { name, exact: true });
+  const section = (name: string) => p.locator('.section-link').filter({ hasText: name }).first().click();
+  const row = (ref: string) => p.locator(`[data-field="${ref}"]`);
+  const field = (ref: string, name: string) => row(ref).locator(`[name=${name}]`);
+  const focused = (ref: string, name: string) => p.waitForFunction(([ref, name]) => {
+    const el = document.activeElement;
+    return el?.getAttribute('name') === name && el.closest<HTMLElement>('[data-field]')?.dataset.field === ref;
+  }, [ref, name]);
+  const top = async (ref: string) => Math.round((await row(ref).boundingBox())!.y);
+  const answers = () => p.locator('.question-row [name=answer]').evaluateAll((fields) => fields.map((el) => (el as HTMLInputElement).value));
+  const tools = p.locator('.floating-tools');
+  const selectText = (ref: string, name: string, start: number, end: number) => field(ref, name).evaluate((el: HTMLTextAreaElement, [start, end]) => {
+    el.focus();
+    el.setSelectionRange(start, end);
+  }, [start, end]);
+  const drag = async (from: string, to: string, release = true) => {
+    await p.locator('.settling').waitFor({ state: 'detached' });
+    const start = (await row(from).boundingBox())!;
+    const end = (await row(to).boundingBox())!;
+    const by = end.y > start.y ? end.y + end.height - start.y - start.height : end.y - start.y;
+    await p.mouse.move(start.x + 8, start.y + 16);
+    await p.mouse.down();
+    await p.mouse.move(start.x + 8, start.y + 16 + by, { steps: 6 });
+    if (release) await p.mouse.up();
+  };
+
+  await field('yomi.5', 'answer').click();
+  await field('yomi.5', 'answer').evaluate((el: HTMLInputElement) => el.setSelectionRange(1, 1));
+  const before = await top('yomi.5');
+  await button('一覧表示').click();
+  await focused('yomi.5', 'answer');
+  assert.equal(await field('yomi.5', 'answer').evaluate((el: HTMLInputElement) => el.selectionStart), 1);
+  assert(Math.abs(await top('yomi.5') - before) <= 1 || await p.locator('.form-scroll').evaluate((el) => !el.scrollTop), 'Switching keeps the row in place');
+  assert.equal(await p.locator('.cells .marked-field').count(), 20);
+  assert.equal(await p.locator('.format-tools, .move-tools').count(), 0);
+  await screenshot(p, 'list-yomi');
+
+  await field('yomi.0', 'text').click();
+  await p.keyboard.press('ArrowDown');
+  await focused('yomi.1', 'text');
+  assert(await field('yomi.1', 'text').evaluate((el: HTMLTextAreaElement) => el.selectionStart === el.selectionEnd), 'A sentence is not selected as a whole');
+  await p.keyboard.press('Enter');
+  await focused('yomi.1', 'answer');
+  await p.keyboard.press('ArrowDown');
+  await focused('yomi.2', 'answer');
+  await p.keyboard.type('ためし');
+  await p.keyboard.press('ArrowUp');
+  await focused('yomi.1', 'answer');
+  assert.equal((await saved(p)).yomi[2].answer, 'ためし');
+  await button('元に戻す').click();
+  assert.equal(await field('yomi.2', 'answer').inputValue(), paper.yomi[2].answer);
+
+  const long = '湖のほとりに立つ小さな家の窓から、夕暮れの山が静かに見えている。';
+  await field('yomi.0', 'text').fill(long);
+  await field('yomi.0', 'text').evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0));
+  await p.keyboard.press('ArrowDown');
+  await focused('yomi.0', 'text');
+  await field('yomi.0', 'text').evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
+  await p.keyboard.press('ArrowDown');
+  await focused('yomi.1', 'text');
+
+  await field('yomi.0', 'text').click();
+  assert.equal(await tools.count(), 0, 'Typing needs no tools');
+  const still = await top('yomi.6');
+  await selectText('yomi.0', 'text', 0, 1);
+  await tools.getByRole('button', { name: '傍線' }).click();
+  await selectText('yomi.0', 'text', 21, 23);
+  assert.equal(await field('yomi.0', 'text').evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd)), '山が');
+  await selectText('yomi.0', 'text', 21, 22);
+  await screenshot(p, 'list-tools');
+  await tools.getByRole('button', { name: 'ふりがな' }).click();
+  await tools.getByRole('textbox', { name: 'ふりがな' }).fill('やま');
+  assert.equal(await top('yomi.6'), still, 'Tools must not move the rows');
+  await p.keyboard.press('Enter');
+  await focused('yomi.0', 'text');
+  assert.equal((await saved(p)).yomi[0].text, long.replace('湖', '［湖］').replace('山', '〔山／やま〕'));
+
+  await row('yomi.7').getByRole('button', { name: '開いて編集' }).focus();
+  await p.keyboard.press('Enter');
+  assert.equal(await row('yomi.7').getByRole('button', { name: '閉じる' }).evaluate((el) => el === document.activeElement), true);
+  await row('yomi.7').getByRole('button', { name: '下へ移動' }).click();
+  assert.equal(await field('yomi.8', 'answer').inputValue(), paper.yomi[7].answer);
+  await row('yomi.8').getByRole('button', { name: '別解を追加', includeHidden: true }).waitFor({ state: 'attached' });
+  assert.equal(await p.locator('.question-row.open').count(), 1);
+  const lower = await top('yomi.12');
+  await row('yomi.12').hover();
+  await row('yomi.12').getByRole('button', { name: '開いて編集' }).click();
+  assert.equal(await p.locator('.question-row.open').count(), 1);
+  assert(await top('yomi.12') <= lower);
+  await button('元に戻す').click();
+  await section('書き取り');
+  await section('読み');
+  assert.equal(await p.locator('.question-row.open').count(), 0);
+
+  const order = await answers();
+  assert.deepEqual(order.slice(1), paper.yomi.slice(1, 20).map(({ answer }) => answer));
+  const [from, to, height] = [await top('yomi.2'), await top('yomi.6'), (await row('yomi.2').boundingBox())!.height];
+  await drag('yomi.2', 'yomi.6', false);
+  assert.deepEqual(await p.locator('.up').evaluateAll((rows) => rows.map((el) => (el as HTMLElement).dataset.field)), ['yomi.3', 'yomi.4', 'yomi.5', 'yomi.6'], 'The rows it passed make room');
+  await p.waitForFunction(({ to, height }) => {
+    const above = document.querySelector('[data-field="yomi.6"]')!.getBoundingClientRect();
+    return Math.abs(above.top - (to - height)) < 1 && Math.abs(document.querySelector('.slot')!.getBoundingClientRect().top - above.bottom) < 1;
+  }, { to, height });
+  await p.mouse.move(214, to - 60);
+  assert(await top('yomi.2') > from + height, 'The lifted row follows the pointer');
+  await screenshot(p, 'list-drag');
+  await p.keyboard.press('Escape');
+  await p.mouse.up();
+  assert.equal(await p.locator('.slot, .up, .down').count(), 0);
+  assert.deepEqual(await answers(), order, 'Escape cancels a drag');
+  await drag('yomi.2', 'yomi.6');
+  assert.deepEqual(await answers(), [...order.slice(0, 2), ...order.slice(3, 7), order[2], ...order.slice(7)]);
+  await drag('yomi.6', 'yomi.2');
+  assert.deepEqual(await answers(), order);
+
+  await field('yomi.3', 'answer').fill('カナエ');
+  await row('yomi.3').getByRole('button', { name: '警告1件を表示' }).click();
+  await row('yomi.3').locator('.field-warnings').waitFor();
+  await row('yomi.3').getByRole('button', { name: '閉じる' }).click();
+  await p.locator('.check-button').click();
+  await p.locator('.review-items .review-target').first().click();
+  await p.locator('.question-row.open .field-warnings').waitFor();
+  await field('yomi.3', 'answer').fill(paper.yomi[3].answer);
+
+  await section('書き取り');
+  await field('kaki.14', 'answer').scrollIntoViewIfNeeded();
+  await p.locator('.group-heading').waitFor();
+  const kaki = await answers();
+  const start = kaki.indexOf(paper.kaki[14].answer);
+  await drag('kaki.10', `kaki.${start + 1}`);
+  assert.deepEqual((await answers()).slice(start - 1, start + 1), [kaki[10], kaki[start]], 'A dragged row does not split a group');
+  await drag(`kaki.${start + 1}`, `kaki.${start + 2}`);
+  assert.deepEqual((await answers()).slice(start, start + 3), [kaki[start], kaki[start + 2], kaki[start + 1]], 'Its own rows change places within it');
+  await screenshot(p, 'list-kaki');
+
+  await section('四字熟語');
+  const words = () => p.locator('.question-row [name=word]').evaluateAll((fields) => fields.map((el) => (el as HTMLInputElement).value));
+  const idioms = await words();
+  await drag('yojiKaki.items.1', 'yojiKaki.items.8');
+  assert.deepEqual(await words(), [idioms[0], ...idioms.slice(2, 5), idioms[1], ...idioms.slice(5)], 'A dragged idiom stays in its half');
+  await button('問題用紙と同じ表示').first().click();
+  assert.match(await row('yojiKaki.items.0').locator('.printed').innerText(), /^（１）..$/);
+  await p.locator('.editor-tabs button').nth(1).click();
+  assert.equal(await row('yojiImi.items.0').locator('.printed u').count(), 1);
+  await fakeClipboard(p);
+  await paste(field('yojiImi.items.1', 'reading'), 'よみ\nかな');
+  await p.getByRole('dialog', { name: '一括入力' }).getByRole('button', { name: '2問を反映' }).click();
+  assert.equal(await field('yojiImi.items.2', 'reading').inputValue(), 'かな');
+  for (const width of [320, 390, 768, 1112, 1366]) {
+    await p.setViewportSize({ width, height: 820 });
+    assert(await p.locator('.question-list').evaluate((el) => el.scrollWidth <= el.clientWidth), `The list overflows at ${width}px`);
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow at ${width}px in the list view`);
+  }
+
+  for (const name of ['語選択', '熟字訓', '音読み・訓読み', '対義語', '故事']) {
+    await section(name);
+    assert(await p.locator('.form-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth), `${name} overflows sideways`);
+    assert(await p.locator('.editor-heading h1').evaluate((el) => el.clientHeight < 45), `${name} wraps`);
+  }
+  await section('文章題');
+  assert.equal(await button('一覧表示').count(), 0);
+
+  await section('語選択');
+  await field('goi.items.0', 'reading').fill('');
+  await p.keyboard.press('Control+Enter');
+  await focused('goi.items.0', 'reading');
+  await p.reload();
+  await ready(p);
+  await focused('goi.items.0', 'reading');
+  assert.equal(await button('一覧表示').getAttribute('aria-pressed'), 'true');
+  await button('通常表示').click();
+  await focused('goi.items.0', 'reading');
+  assert.equal(await p.locator('.cells').count(), 0);
+  await p.close();
+  console.log('List view: switching in place, column keys, tools beside a selection, opening, dragging within bounds, warnings, paste and memory passed.');
+}
+
 async function resuming(p: Page) {
   track(p);
   const paper = structuredClone(referencePaper);
@@ -1454,7 +1636,14 @@ async function resuming(p: Page) {
   await same(first, 'A reload returns to the same place');
   await p.keyboard.type('々');
   assert.equal((await answer.inputValue())[1], '々');
-  await button('元に戻す').click();
+  await p.keyboard.press('Control+z');
+  await settle();
+  const undone = await place();
+  assert.deepEqual([undone.field, undone.name], ['tairui.items.8', 'answer']);
+  await p.reload();
+  await ready(p);
+  await same(undone, 'So does one after an undo');
+  await answer.blur();
   await answer.evaluate((el: HTMLInputElement) => { el.focus({ preventScroll: true }); el.setSelectionRange(1, 1); });
   await settle();
 
@@ -2155,6 +2344,7 @@ try {
       [proofreading, desk],
       [grouping, desk],
       [navigating, desk],
+      [listing, desk],
       [resuming, desk],
       [printedIdioms, desk],
       [zooming, desk],

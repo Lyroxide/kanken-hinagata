@@ -13,6 +13,7 @@ import { isVariant } from '../model/variants.ts';
 import type { Variant } from '../model/variants.ts';
 import { Comparison } from './comparison.tsx';
 import { IconButton } from './controls.tsx';
+import { characterRect } from './marked-field.tsx';
 
 export type Issues = Map<string, Problem[]>;
 export type FieldRange = Pick<Place, 'field' | 'start' | 'end'>;
@@ -156,17 +157,8 @@ export function selectField(row: HTMLElement, issue: FieldRange) {
   const mirror = field.closest('.marked-field')?.querySelector('.mirror');
   const scroll = field.closest('.form-scroll');
   if (scroll && mirror && field.clientHeight > scroll.clientHeight) {
-    const nodes = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT);
-    let offset = issue.start;
-    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-      const length = node.textContent!.length;
-      if (offset >= length) { offset -= length; continue; }
-      const range = document.createRange();
-      range.setStart(node, offset);
-      range.setEnd(node, Math.min(length, offset + 1));
-      scroll.scrollTop += range.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientHeight / 2;
-      break;
-    }
+    const at = characterRect(mirror, issue.start);
+    if (at) scroll.scrollTop += at.top - scroll.getBoundingClientRect().top - scroll.clientHeight / 2;
   }
   return true;
 }

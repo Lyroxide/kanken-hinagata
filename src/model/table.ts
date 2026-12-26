@@ -1,6 +1,6 @@
 import { splitInlineAnswer, splitInlineCorrection } from './edit.ts';
 import { hasChoices } from './paper.ts';
-import type { Paper, YojiChoice } from './paper.ts';
+import type { Paper, Question, YojiChoice } from './paper.ts';
 
 export const headings = {
   yomi: ['問題文', '読み'],
@@ -42,6 +42,14 @@ export const columnsOf = (name: Table, row: object) =>
 export function rowsOf(paper: Paper, name: Table) {
   const group = paper[name] ?? [];
   return Array.isArray(group) ? group : group.items;
+}
+
+export function setCell(paper: Paper, name: Table, i: number, field: string, value: string) {
+  const rows = rowsOf(paper, name) as object[];
+  rows[i] = { ...rows[i], [field]: value };
+  if (field !== 'text') return;
+  if (name === 'goji') paper.goji![i] = splitInlineCorrection(paper.goji![i]);
+  else rows[i] = splitInlineAnswer(rows[i] as Question);
 }
 
 export function dummiesOf(paper: Paper, name: Table): (string | YojiChoice)[] {

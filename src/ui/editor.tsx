@@ -1,4 +1,4 @@
-import { ArrowRight, ClipboardList, Copy, ListChecks, PanelLeft } from 'lucide-preact';
+import { ArrowRight, ClipboardList, Copy, ListChecks, PanelLeft, Rows2, Rows4 } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
@@ -12,8 +12,10 @@ import { columnOf, fillRows, tableText } from '../model/table.ts';
 import { BulkDialog } from './bulk.tsx';
 import type { BulkStart } from './bulk.tsx';
 import { IconButton, Notify, Ribbon } from './controls.tsx';
+import { prefix } from './drafts.ts';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
+import { focusOf, keepPlace } from './last-view.ts';
 import { PassageEditor, PassageTabs } from './passages.tsx';
 import { Field, Questions } from './questions.tsx';
 import { nextPosition, positionLabel, questionsAt, rowRange, sections, tableAt, tabsOf } from './sections.ts';
@@ -26,6 +28,15 @@ const metaLabels: [keyof Meta, string, string?][] = [
   ['author', '作成者', '氏名・団体名'],
   ['note', '欄外の注記', '〔第１版〕'],
 ];
+
+type Layout = 'form' | 'list';
+const layoutKey = prefix + 'editor-layout';
+const layouts = [['form', '通常表示', Rows2], ['list', '一覧表示', Rows4]] as const;
+
+function savedLayout(): Layout {
+  try { return localStorage.getItem(layoutKey) === 'list' ? 'list' : 'form'; }
+  catch { return 'form'; }
+}
 
 function Cover({ paper, change, issues }: { paper: Paper; change: Change; issues: Issues }) {
   return (
@@ -52,12 +63,23 @@ interface Props {
   problems: Problem[];
   issues: Issues;
   check: () => void;
+  openedRow?: string;
+  openRow: (ref?: string) => void;
   children?: ComponentChildren;
 }
 
-export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, problems, issues, check, children }: Props) {
+export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, problems, issues, check, openedRow, openRow, children }: Props) {
   const { section, tab } = position;
   const [bulk, setBulk] = useState<BulkStart | null>(null);
+  const [layout, setLayout] = useState(savedLayout);
+  const switchLayout = (next: Layout) => {
+    if (next === layout) return;
+    keepPlace(() => {
+      setLayout(next);
+      openRow(undefined);
+    });
+    try { localStorage.setItem(layoutKey, next); } catch {}
+  };
   const notify = useContext(Notify);
   const next = nextPosition(position, paper);
   const { title } = sections[section];
@@ -74,6 +96,10 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
         <h1>{title}</h1>
         {points > 0 && <span class="points">{points}点</span>}
         {name && <div class="table-tools">
+          <div class="segments layouts" role="group" aria-label="表示方法" onMouseDown={(e) => e.preventDefault()}>
+            {layouts.map(([key, label, Icon]) => <button type="button" aria-label={label} data-tip={label} aria-pressed={layout === key}
+              onClick={() => switchLayout(key)}><Icon /></button>)}
+          </div>
           <IconButton label="表をコピー" data-tip="表計算ソフト用にコピー" onClick={async () => {
             const { from, to } = rowRange(name, tab, paper);
             try {
@@ -100,11 +126,8 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
       {section === 'passages' && <PassageTabs {...passageProps} />}
       {children}
       <div key={section + tab} class="form-scroll" onFocusIn={(e) => {
-        if (e.target instanceof HTMLElement) {
-          const field = e.target.closest<HTMLElement>('[data-field]')?.dataset.field;
-          const answer = e.target.dataset.answer;
-          if (field) onFocus({ ref: field, field: e.target.getAttribute('name') ?? undefined, answer: answer === undefined ? undefined : Number(answer) });
-        }
+        const focus = e.target instanceof Element && focusOf(e.target);
+        if (focus) onFocus(focus);
       }} onKeyDown={(e) => {
         if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229 || !(e.target instanceof HTMLInputElement)) return;
         if (e.target.closest('dialog')) return;
@@ -134,7 +157,7 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
       }}>
         {section === 'meta' && <Cover paper={paper} change={change} issues={issues} />}
         {section === 'passages' && <PassageEditor {...passageProps} />}
-        {name && <Questions {...{ name, tab, paper, change, issues, fonts }} />}
+        {name && <Questions {...{ name, tab, paper, change, issues, fonts }} listing={layout === 'list'} opened={openedRow} setOpened={openRow} />}
         <button class="button next-section" onClick={(e) => {
           if (!next) return check();
           go(next);

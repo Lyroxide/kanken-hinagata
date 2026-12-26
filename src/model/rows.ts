@@ -20,6 +20,16 @@ export function moveRows(paper: Paper, name: Table, newIndexOf: (oldIndex: numbe
   remapNotes(paper, hasChoices(name) ? `${name}.items` : name, newIndexOf);
 }
 
+export const moveOne = (row: number, destination: number) => (i: number) =>
+  i === row ? destination : row < i && i <= destination ? i - 1 : destination <= i && i < row ? i + 1 : i;
+
+export function insertionOutsideRuns(row: number, insertBefore: number, runs: Run[]) {
+  const split = runs.find((run) => !includes(run, row) && run.start < insertBefore && insertBefore <= run.end);
+  if (!split) return insertBefore;
+  const after = split.end + 1;
+  return insertBefore - split.start <= after - insertBefore ? split.start : after;
+}
+
 export const swapAdjacentRuns = (a: Run, b: Run) => (i: number) => {
   const step = a.start < b.start ? 1 : -1;
   return includes(a, i) ? i + step * lengthOf(b) : includes(b, i) ? i - step * lengthOf(a) : i;

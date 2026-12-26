@@ -643,5 +643,5 @@ kbd { padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px; backg
   .mobile-nav svg { width: 16px; height: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

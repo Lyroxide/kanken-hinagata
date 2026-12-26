@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, GripVertical, ListOrdered, RotateCcw, Shuffle } from 'lucide-preact';
-import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { choiceBox } from '../layout/choice-box.ts';
 import { Sheet } from '../layout/sheet.ts';
@@ -8,6 +8,8 @@ import type { BoxChoice } from '../model/choices.ts';
 import type { ChoiceBox, Paper } from '../model/paper.ts';
 import { renderSvg } from '../render/svg.ts';
 import { Dialog, IconButton } from './controls.tsx';
+import { useEdgeScroll } from './edge-scroll.ts';
+import type { Point } from './last-view.ts';
 import { PaperLevel } from './sections.ts';
 import type { Change } from './sections.ts';
 
@@ -18,7 +20,7 @@ interface Props {
   fonts?: FontStore;
 }
 
-function Label({ word, half }: BoxChoice) {
+export function ChoiceLabel({ word, half }: Pick<BoxChoice, 'word' | 'half'>) {
   if (!half) return <>{word}</>;
   const [first, last] = splitYoji(word);
   return half === 'first' ? <><u>{first}</u>{last}</> : <>{first}<u>{last}</u></>;
@@ -49,29 +51,13 @@ function Arrange({ name, paper, fonts, change, close }: Props & { close: () => v
     setOrder(next);
     if (!dragging) requestAnimationFrame(() => list.current?.children[to]?.scrollIntoView({ block: 'nearest' }));
   };
-  const dragTo = (x: number, y: number) => {
+  const dragTo = ({ x, y }: Point) => {
     const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-choice-index]');
     if (target && list.current?.contains(target)) {
       move(choices.findIndex((c) => choiceKey(c) === dragging), Number(target.dataset.choiceIndex));
     }
   };
-  useLayoutEffect(() => {
-    if (!dragging) return;
-    const el = list.current!;
-    let frame: number;
-    const tick = () => {
-      const { x, y } = pointer.current;
-      const { top, bottom } = el.getBoundingClientRect();
-      const direction = y < top + 18 ? -1 : y > bottom - 18 ? 1 : 0;
-      if (direction) {
-        el.scrollTop += direction * 6;
-        dragTo(x, Math.max(top + 1, Math.min(bottom - 1, y)));
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [dragging, order]);
+  useEdgeScroll(!!dragging, () => list.current!, pointer, dragTo);
   const apply = () => {
     change((p) => {
       if (order) p[name]!.order = order;
@@ -92,7 +78,7 @@ function Arrange({ name, paper, fonts, change, close }: Props & { close: () => v
           onPointerMove={(e) => {
             if (!dragging || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
             pointer.current = { x: e.clientX, y: e.clientY };
-            dragTo(e.clientX, e.clientY);
+            dragTo(pointer.current);
           }}>
           {choices.map((c, i) => (
             <li key={choiceKey(c)} data-choice-index={i} class={dragging === choiceKey(c) ? 'moving' : ''}>
@@ -104,7 +90,7 @@ function Arrange({ name, paper, fonts, change, close }: Props & { close: () => v
                 setDragging(choiceKey(c));
               }}><GripVertical /></span>
               <span class="choice-index">{i + 1}</span>
-              <span class="choice-word"><Label {...c} /></span>
+              <span class="choice-word"><ChoiceLabel {...c} /></span>
               <IconButton label={`${c.word}を上へ`} disabled={!i} onClick={() => move(i, i - 1)}><ArrowUp /></IconButton>
               <IconButton label={`${c.word}を下へ`} disabled={i === choices.length - 1} onClick={() => move(i, i + 1)}><ArrowDown /></IconButton>
             </li>
@@ -136,7 +122,7 @@ export function ChoiceTools(props: Props) {
         <button class="text-tool" disabled={disabled} onClick={() => setOpen(true)}><ListOrdered /><span class="label">並べ替え</span></button>
       </div>
       {choices.length > 0 && <div class="choice-summary" aria-live="polite" aria-atomic="true">
-        {choices.map((c) => <span key={choiceKey(c)}><Label {...c} /></span>)}
+        {choices.map((c) => <span key={choiceKey(c)}><ChoiceLabel {...c} /></span>)}
       </div>}
       {open && <Arrange {...props} close={() => setOpen(false)} />}
     </div>

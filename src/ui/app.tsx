@@ -56,6 +56,7 @@ export function App() {
   const [page, setPage] = useState(resumed.page);
   const [zoom, setZoom] = useState(resumed.zoom);
   const [selected, setSelected] = useState<Focus | null>(resumed.focus ?? null);
+  const [openedRow, openRow] = useState<string>();
   const [modal, setModal] = useState<Modal | null>(null);
   const [size, setSize] = useState<PaperSize>('B4');
   const [menu, setMenu] = useState(false);
@@ -99,6 +100,7 @@ export function App() {
 
   const go = (pos: Position) => {
     setPosition(pos);
+    if (pos.section !== active.section || pos.tab !== active.tab) openRow(undefined);
     showPreview(false);
     expand(false);
     setMenu(false);
@@ -109,7 +111,9 @@ export function App() {
     setReview((place) => ({ ...place, current: problem }));
     const places = problem.overlap ? unconfirmedPlaces(paper, problem.overlap) : problem.misplaced?.places;
     const place = range ?? (problem.kanji ? { ref: problem.ref, ...problem.kanji } : places?.[0]);
-    jump(place?.ref ?? problem.ref, undefined, place);
+    const ref = place?.ref ?? problem.ref;
+    jump(ref, undefined, place);
+    if (problem.level === 'warning') openRow(ref);
   };
   const jump = (ref: string, answer?: number, issue?: FieldRange) => {
     close();
@@ -216,6 +220,7 @@ export function App() {
     if (!regrouping) return;
     const { destination, newIndexOf } = regrouping;
     change((p) => moveRows(p, 'kaki', newIndexOf));
+    openRow(undefined);
     jump(`kaki.${destination.start}`);
     const place = `${destination.start + 1}〜${destination.end + 1}番`;
     notify(misplaced.kind === 'apart' ? `「${misplaced.reading}」の${lengthOf(destination)}問を${place}にまとめました。`
@@ -305,7 +310,8 @@ export function App() {
           </div>
         </aside>
         <Editor key={workspace.editorKey} paper={paper} change={change} position={active} go={go}
-          openMenu={() => setMenu(true)} onFocus={focus} problems={problems} issues={issues} fonts={state.proof?.fonts} check={check}>
+          openMenu={() => setMenu(true)} onFocus={focus} problems={problems} issues={issues} fonts={state.proof?.fonts} check={check}
+          openedRow={openedRow} openRow={openRow}>
           <Navigator {...{ paper, position: active, selected, problems, issues, gaps, next: gap, jump, fill }} />
           <ReviewSteps allProblems={[...lastProofProblems, ...repeats, ...flagged]} paper={paper} place={review} visit={visit} open={openList} unflag={flag}
             close={() => setReview((place) => ({ ...place, current: null }))} />

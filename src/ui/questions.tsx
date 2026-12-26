@@ -1,28 +1,30 @@
-import { ArrowDown, ArrowUp, Parentheses, Plus, SpellCheck, X } from 'lucide-preact';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, CircleAlert, CircleX, GripVertical, Plus, X } from 'lucide-preact';
 import { Fragment } from 'preact';
 import type { TargetedMouseEvent } from 'preact';
-import { useContext, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { FontStore } from '../fonts/store.ts';
 import { toFullWidth } from '../layout/cells.ts';
 import { remapChoices, splitYoji, yojiBlank, yojiHalf } from '../model/choices.ts';
-import { splitInlineAnswer, splitInlineCorrection } from '../model/edit.ts';
 import { MAX_DUMMIES } from '../model/file.ts';
+import type { Problem } from '../model/check.ts';
 import { isFlagged, toggleFlag } from '../model/flags.ts';
 import { homophones, includes, lengthOf } from '../model/homophones.ts';
 import type { Run } from '../model/homophones.ts';
-import { kanjiIn } from '../model/kanji.ts';
-import { BLANK } from '../model/markup.ts';
 import { hasChoices } from '../model/paper.ts';
 import type { Half, Paper, YojiChoice } from '../model/paper.ts';
-import { moveRows, remapNotes, swapAdjacentRuns } from '../model/rows.ts';
+import { insertionOutsideRuns, moveOne, moveRows, remapNotes, swapAdjacentRuns } from '../model/rows.ts';
 import { rowRef } from '../model/table.ts';
 import type { Table } from '../model/table.ts';
+import { Cells, columnWidths, ListHead, moveInColumn } from './cells.tsx';
 import { ChoiceTools } from './choice-order.tsx';
-import { Dialog, IconButton, Notify, Segments, withKeys } from './controls.tsx';
+import { Dialog, IconButton, Segments, withKeys } from './controls.tsx';
 import { prefix } from './drafts.ts';
 import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
+import { keepPlace } from './last-view.ts';
 import { MarkedField, ProseField } from './marked-field.tsx';
+import { useProseProps } from './prose.tsx';
+import { useRowDrag } from './row-drag.ts';
 import { rowRange } from './sections.ts';
 import type { Change } from './sections.ts';
 
@@ -73,9 +75,17 @@ export function Field({ label, class: name = '', ...props }: FieldProps) {
   return <div class={`input-label ${name}`}><label for={id}>{label}</label><Entry id={id} {...props} /></div>;
 }
 
-function Question({ name, paper, change, i, asPrinted }: Props & { i: number; asPrinted: boolean }) {
+function printedIdiom(paper: Paper, i: number) {
+  const q = paper.yojiKaki.items[i];
+  if (!q.word.trim()) return;
+  const { shown } = yojiBlank(q, i);
+  const number = Array.from(String(i + 1), toFullWidth).join('');
+  return yojiHalf(i) === 'first' ? `（${number}）${shown}` : `${shown}（${number}）`;
+}
+
+function Question({ name, paper, change, i, printed }: Props & { i: number; printed?: string }) {
   const ref = rowRef(name, i);
-  const notify = useContext(Notify);
+  const prose = useProseProps({ name, paper, change, i });
   const input = (key: string, label: string, value: string, set: (p: Paper, value: string) => void, hint?: string, answer?: number, className?: string, printed?: string) =>
     <Field name={key} label={label} value={value} onValue={(value) => change((p) => set(p, value), ref + key)}
       hint={hint} answer={answer} printed={printed} class={className} />;
@@ -87,11 +97,7 @@ function Question({ name, paper, change, i, asPrinted }: Props & { i: number; as
       const q = paper[name]![i];
       const reading = name === 'yomi' || name === 'hyogai';
       return (
-        <MarkedField source={q.text} label={`${i + 1}番の問題文`} style={reading ? 'yomi' : 'kaki'}
-          placeholder={reading ? '問題文' : '問題文（書き取り部分はカタカナ）'}
-          onChange={(text, typing) => change((p) => {
-            p[name]![i] = splitInlineAnswer({ text, answer: p[name]![i].answer });
-          }, typing ? ref + '.text' : undefined)}>
+        <MarkedField {...prose('text')} label={`${i + 1}番の問題文`}>
           {input('answer', '答え', q.answer, (p, value) => p[name]![i].answer = value, reading ? 'ひらがな' : '漢字', 0, 'short-answer')}
         </MarkedField>
       );
@@ -99,8 +105,7 @@ function Question({ name, paper, change, i, asPrinted }: Props & { i: number; as
     case 'goi': {
       const q = paper.goi.items[i];
       return <>
-        <ProseField name="meaning" label="意味" source={q.meaning} placeholder="語の意味"
-          onChange={(v, typing) => change((p) => p.goi.items[i].meaning = v, typing ? ref + '.meaning' : undefined)} />
+        <ProseField {...prose('meaning')} label="意味" />
         <div class="paired">
           {input('answer', '答え', q.answer, (p, value) => p.goi.items[i].answer = value, '漢字', 0)}
           {input('reading', '選択肢の読み', q.reading, (p, value) => p.goi.items[i].reading = value, 'ひらがな')}
@@ -109,13 +114,10 @@ function Question({ name, paper, change, i, asPrinted }: Props & { i: number; as
     }
     case 'yojiKaki': {
       const q = paper.yojiKaki.items[i];
-      const { shown, answers } = yojiBlank(q, i);
-      const number = Array.from(String(i + 1), toFullWidth).join('');
-      const printed = yojiHalf(i) === 'first' ? `（${number}）${shown}` : `${shown}（${number}）`;
+      const { answers } = yojiBlank(q, i);
       return (
         <div class="paired">
-          {input('word', '四字熟語', q.word, (p, value) => p.yojiKaki.items[i].word = value, '漢字四字', 0, undefined,
-            asPrinted && q.word.trim() ? printed : undefined)}
+          {input('word', '四字熟語', q.word, (p, value) => p.yojiKaki.items[i].word = value, '漢字四字', 0, undefined, printed)}
           {input('reading', i < 5 ? '前半の読み' : '後半の読み', q.reading, (p, value) => p.yojiKaki.items[i].reading = value,
             answers[0] || 'ひらがな')}
         </div>
@@ -124,8 +126,7 @@ function Question({ name, paper, change, i, asPrinted }: Props & { i: number; as
     case 'yojiImi': {
       const q = paper.yojiImi.items[i];
       return <>
-        <ProseField name="meaning" label="解説・意味" source={q.meaning} placeholder="四字熟語の意味"
-          onChange={(v, typing) => change((p) => p.yojiImi.items[i].meaning = v, typing ? ref + '.meaning' : undefined)} />
+        <ProseField {...prose('meaning')} label="解説・意味" />
         <div class="paired">
           {input('word', '四字熟語', q.word, (p, value) => p.yojiImi.items[i].word = value, '漢字四字')}
           {input('reading', '傍線部の読み', q.reading, (p, value) => p.yojiImi.items[i].reading = value, 'ひらがな', 0)}
@@ -155,16 +156,9 @@ function Question({ name, paper, change, i, asPrinted }: Props & { i: number; as
     }
     case 'kyotsu': {
       const q = paper.kyotsu!.items[i];
-      const sentence = (key: 'first' | 'second', label: string) =>
-        <ProseField name={key} label={label} source={q[key]} placeholder="文（漢字が入る所に（　）と入力）"
-          tool={{
-            label: '空欄', title: '漢字が入る所に（　）を入れる', icon: <Parentheses />, disabled: !!q[key].match(BLANK),
-            run: (text, { start, end }) => ({ text: text.slice(0, start) + '（　）' + text.slice(end), caret: start + 3 }),
-          }}
-          onChange={(v, typing) => change((p) => p.kyotsu!.items[i][key] = v, typing ? `${ref}.${key}` : undefined)} />;
       return <>
-        {sentence('first', '一つ目の文')}
-        {sentence('second', '二つ目の文')}
+        <ProseField {...prose('first')} label="一つ目の文" />
+        <ProseField {...prose('second')} label="二つ目の文" />
         <div class="paired">
           {input('answer', '共通の漢字', q.answer, (p, value) => p.kyotsu!.items[i].answer = value, '常用漢字一字', 0)}
           {input('reading', '選択肢の読み', q.reading, (p, value) => p.kyotsu!.items[i].reading = value, 'ひらがな')}
@@ -174,20 +168,7 @@ function Question({ name, paper, change, i, asPrinted }: Props & { i: number; as
     case 'goji': {
       const q = paper.goji![i];
       return <>
-        <ProseField name="text" label="問題文" source={q.text} placeholder="誤字を一字だけ含む文" wrong={q.wrong}
-          tool={{
-            label: '誤字に指定', title: '選択した漢字を誤字の欄に入れる', icon: <SpellCheck />, disabled: !q.text,
-            run: (text, { start, end }) => {
-              const chosen = Array.from(kanjiIn(text), ({ 0: char, index }) => ({ char, index }))
-                .filter(({ char, index }) => start === end ? index <= start && start <= index + char.length : index < end && start < index + char.length);
-              if (!chosen.length || (start < end && chosen.length > 1)) return notify('問題文の漢字を一字選んでから押してください。');
-              change((p) => p.goji![i].wrong = chosen.at(-1)!.char);
-              document.querySelector<HTMLElement>(`[data-field="${ref}"] [name="right"]`)?.focus();
-            },
-          }}
-          onChange={(v, typing) => change((p) => {
-            p.goji![i] = splitInlineCorrection({ ...p.goji![i], text: v });
-          }, typing ? ref + '.text' : undefined)} />
+        <ProseField {...prose('text')} label="問題文" />
         <div class="paired">
           {input('wrong', '誤字', q.wrong, (p, value) => p.goji![i].wrong = value, '漢字一字', 0)}
           {input('right', '正しい漢字', q.right, (p, value) => p.goji![i].right = value, '漢字一字', 1)}
@@ -331,8 +312,35 @@ function savedAsPrinted() {
   catch { return false; }
 }
 
-export function Questions(props: Props & { tab: number; issues: Issues; fonts?: FontStore }) {
-  const { name, paper, change, tab, issues } = props;
+interface RowToggleProps {
+  open: boolean;
+  problems?: Problem[];
+  toggle: () => void;
+}
+
+function RowToggle({ open, problems = [], toggle }: RowToggleProps) {
+  const mark = open || !problems.length ? '' : problems.some((p) => p.blocksPrint) ? 'blocked' : 'warned';
+  const label = open ? '閉じる' : mark ? `警告${problems.length}件を表示` : '開いて編集';
+  return <IconButton class={`row-toggle ${mark}`} label={label} aria-expanded={open}
+    onMouseDown={(e) => {
+      const editing = e.currentTarget.closest('.question-row')!.contains(document.activeElement);
+      if (editing) e.preventDefault();
+    }} onClick={toggle}>
+    {open ? <ChevronUp /> : mark === 'blocked' ? <CircleX /> : mark ? <CircleAlert /> : <ChevronDown />}
+  </IconButton>;
+}
+
+interface QuestionsProps extends Props {
+  tab: number;
+  issues: Issues;
+  fonts?: FontStore;
+  listing: boolean;
+  opened?: string;
+  setOpened: (ref?: string) => void;
+}
+
+export function Questions(props: QuestionsProps) {
+  const { name, paper, change, tab, issues, listing, opened, setOpened } = props;
   const [asPrinted, setAsPrinted] = useState(savedAsPrinted);
   const togglePrinted = () => {
     setAsPrinted(!asPrinted);
@@ -341,12 +349,24 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
   const { from, to } = rowRange(name, tab, paper);
   const groups = name === 'kaki' && !tab ? homophones(paper.kaki.slice(from, to).map(({ text }) => text)) : [];
   const groupAt = (i: number) => groups.find((group) => includes(group, i));
+  const sameHalf = (a: number, b: number) => name !== 'yojiKaki' || yojiHalf(a) === yojiHalf(b);
   const adjacentBlock = (block: Run, step: number): Run | undefined => {
     const next = step < 0 ? block.start - 1 : block.end + 1;
-    if (next < from || next >= to || (name === 'yojiKaki' && yojiHalf(block.start) !== yojiHalf(next))) return;
+    if (next < from || next >= to || !sameHalf(block.start, next)) return;
     const group = groupAt(next);
     return group && group !== groupAt(block.start) ? group : questionAt(next);
   };
+  const move = (newIndexOf: (i: number) => number) => {
+    change((p) => moveRows(p, name, newIndexOf));
+    if (opened?.startsWith(name + '.')) setOpened(rowRef(name, newIndexOf(Number(opened.split('.').at(-1)))));
+  };
+  const rows = Array.from({ length: to - from }, (_, n) => from + n);
+  const { dragging, list, slot, grip, listMotion, rowMotion, headingMotion } = useRowDrag({
+    refOf: (row) => rowRef(name, row),
+    laneOf: (row) => rows.filter((i) => sameHalf(row, i)),
+    settle: (row, insertBefore) => insertionOutsideRuns(row, insertBefore, groups),
+    drop: (row, destination) => move(moveOne(row, destination)),
+  });
   const rowTools = (list: Element, i: number) => list.querySelector(`[data-field="${rowRef(name, i)}"] .move-tools`);
   const arrow = (block: Run, step: number, label: string) => {
     const other = adjacentBlock(block, step);
@@ -355,54 +375,65 @@ export function Questions(props: Props & { tab: number; issues: Issues; fonts?: 
       const start = block.start + step * lengthOf(other);
       const toolsIn = e.currentTarget.closest('.group-tools') ? groupTools : rowTools;
       keepArrowInPlace(e, step, (list) => toolsIn(list, start));
-      change((p) => moveRows(p, name, swapAdjacentRuns(block, other)));
+      move(swapAdjacentRuns(block, other));
     }}>{step < 0 ? <ArrowUp /> : <ArrowDown />}</IconButton>;
   };
   return (
     <>
       {hasChoices(name) && <ChoiceTools {...{ name, paper, change }} fonts={props.fonts} />}
-      {Array.from({ length: to - from }, (_, index) => {
-        const i = from + index;
-        const ref = rowRef(name, i);
-        const group = groupAt(i);
-        const label = name === 'onkun' ? 'アイウエオ'[i] : `${i + 1}番`;
-        const flagged = isFlagged(paper, ref);
-        return <Fragment key={ref}>
-          {name === 'yojiKaki' && i % 5 === 0 && <div class="half-heading">
-            <h3>{i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span></h3>
-            <button type="button" class="half-toggle" aria-pressed={asPrinted} aria-label="問題用紙と同じ表示"
-              data-tip={asPrinted ? '四字とも表示' : '問題用紙と同じ表示'} onClick={togglePrinted}>
-              {i ? '〇〇□□' : '□□〇〇'}
-            </button>
-          </div>}
-          {group?.start === i && <div class="group-heading">
-            <span class="homophone first" />
-            <h3 title="同じ読みが続くため、印刷時に一つの括弧でまとまります">同音<span>{i + 1}〜{group.end + 1}番</span></h3>
-            <div class="group-tools" data-start={i} role="group" aria-label={`同音の${i + 1}〜${group.end + 1}番`}>
-              まとめて移動
-              {arrow(group, -1, 'まとめて上へ移動')}
-              {arrow(group, 1, 'まとめて下へ移動')}
-            </div>
-          </div>}
-          <div class="question-row" data-field={ref} role="group" aria-label={`${i + 1}番`}>
-            {group && <span class={`homophone${group.end === i ? ' last' : ''}`} />}
-            <div class="number-col">
-              <button type="button" class="number" aria-pressed={flagged} aria-label={`${label}をあとで見直す`}
-                data-tip={withKeys(flagged ? '見直しの印を外す' : 'あとで見直す', 'Ctrl+B')} onClick={() => change((p) => toggleFlag(p, ref))}>
-                {name === 'onkun' ? label : i + 1}
+      <div ref={list} class={`question-list${listing ? ' listing' : ''} ${listMotion}`}
+        style={listing ? `--columns: ${columnWidths(name)}` : undefined}
+        onKeyDown={listing ? (e) => moveInColumn(e, name) : undefined}>
+        {listing && <ListHead name={name} />}
+        {dragging && <div class="slot" ref={slot} />}
+        {rows.map((i) => {
+          const ref = rowRef(name, i);
+          const group = groupAt(i);
+          const label = name === 'onkun' ? 'アイウエオ'[i] : `${i + 1}番`;
+          const flagged = isFlagged(paper, ref);
+          const open = listing && opened === ref;
+          const whole = !listing || open;
+          const printed = name === 'yojiKaki' && asPrinted ? printedIdiom(paper, i) : undefined;
+          return <Fragment key={ref}>
+            {name === 'yojiKaki' && i % 5 === 0 && <div class="half-heading">
+              <h3>{i ? '6〜10' : '1〜5'}<span>{i ? '後半が空欄' : '前半が空欄'}</span></h3>
+              <button type="button" class="half-toggle" aria-pressed={asPrinted} aria-label="問題用紙と同じ表示"
+                data-tip={asPrinted ? '四字とも表示' : '問題用紙と同じ表示'} onClick={togglePrinted}>
+                {i ? '〇〇□□' : '□□〇〇'}
               </button>
-              <div class="move-tools">
-                {arrow(questionAt(i), -1, '上へ移動')}
-                {arrow(questionAt(i), 1, '下へ移動')}
+            </div>}
+            {group?.start === i && <div class={`group-heading ${headingMotion(group)}`}>
+              <span class="homophone first" />
+              <h3 title="同じ読みが続くため、印刷時に一つの括弧でまとまります">同音<span>{i + 1}〜{group.end + 1}番</span></h3>
+              <div class="group-tools" data-start={i} role="group" aria-label={`同音の${i + 1}〜${group.end + 1}番`}>
+                まとめて移動
+                {arrow(group, -1, 'まとめて上へ移動')}
+                {arrow(group, 1, 'まとめて下へ移動')}
               </div>
+            </div>}
+            <div class={`question-row${open ? ' open' : ''} ${rowMotion(i)}`} data-field={ref} role="group" aria-label={`${i + 1}番`}>
+              {group && <span class={`homophone${group.end === i ? ' last' : ''}`} />}
+              {listing && <span class="grip" aria-hidden="true" title="ドラッグで移動" {...grip(i)}><GripVertical /></span>}
+              <div class="number-col">
+                <button type="button" class="number" aria-pressed={flagged} aria-label={`${label}をあとで見直す`}
+                  data-tip={withKeys(flagged ? '見直しの印を外す' : 'あとで見直す', 'Ctrl+B')} onClick={() => change((p) => toggleFlag(p, ref))}>
+                  {name === 'onkun' ? label : i + 1}
+                </button>
+                {whole && <div class="move-tools">
+                  {arrow(questionAt(i), -1, '上へ移動')}
+                  {arrow(questionAt(i), 1, '下へ移動')}
+                </div>}
+              </div>
+              {whole ? <div class="question-fields">
+                <Question {...{ name, paper, change, i, printed }} />
+                <Warnings paper={paper} issues={issues} at={ref} />
+              </div> : <Cells {...{ name, paper, change, i, printed }} />}
+              {listing && <RowToggle open={open} problems={issues.get(ref)}
+                toggle={() => keepPlace(() => setOpened(open ? undefined : ref), ref)} />}
             </div>
-            <div class="question-fields">
-              <Question {...props} i={i} asPrinted={asPrinted} />
-              <Warnings paper={paper} issues={issues} at={ref} />
-            </div>
-          </div>
-        </Fragment>;
-      })}
+          </Fragment>;
+        })}
+      </div>
       <Dummies {...props} />
     </>
   );

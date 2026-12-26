@@ -54,11 +54,21 @@ export function viewOf(paper: Paper, id?: string): LastView {
 const form = () => document.querySelector<HTMLElement>('.form-scroll');
 const rowsIn = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>('[data-field]')];
 
+export function focusOf(el: Element | null): Focus | undefined {
+  const ref = el?.closest<HTMLElement>('[data-field]')?.dataset.field;
+  if (!(el instanceof HTMLElement) || !ref) return;
+  const { answer } = el.dataset;
+  return { ref, field: el.getAttribute('name') ?? undefined, answer: answer === undefined ? undefined : Number(answer) };
+}
+
 function fieldIn(list: HTMLElement, focus?: Focus) {
   const field = focus?.field && rowsIn(list).find(({ dataset }) => dataset.field === focus.ref)
     ?.querySelector(`[name="${CSS.escape(focus.field)}"]`);
   return field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : undefined;
 }
+
+const focusedIn = (list: HTMLElement) => list.contains(document.activeElement) ? focusOf(document.activeElement) : undefined;
+const withCaret = (list: HTMLElement, focus: Focus) => ({ ...focus, caret: fieldIn(list, focus)?.selectionEnd ?? undefined });
 
 function scrollOf(list: HTMLElement): Scroll | undefined {
   if (!list.scrollTop) return;
@@ -74,7 +84,7 @@ function centreOfPreview(): Point | undefined {
   return { x: (frame.left + frame.width / 2 - sheet.left) / sheet.width, y: (frame.top + frame.height / 2 - sheet.top) / sheet.height };
 }
 
-export function restoreView({ focus, scroll }: LastView) {
+export function restoreView({ focus, scroll }: Pick<LastView, 'focus' | 'scroll'>) {
   const list = form();
   if (!list) return;
   const field = fieldIn(list, focus);
@@ -87,6 +97,25 @@ export function restoreView({ focus, scroll }: LastView) {
   if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top + scroll.offset;
 }
 
+export function keepPlace(redraw: () => void, anchor?: string) {
+  const list = form();
+  if (!list) return redraw();
+  const { top, bottom } = list.getBoundingClientRect();
+  const focused = focusedIn(list);
+  const focus = focused && withCaret(list, focused);
+  const inSight = rowsIn(list).filter((row) => row.getBoundingClientRect().bottom > top && row.getBoundingClientRect().top < bottom);
+  const row = inSight.find(({ dataset }) => dataset.field === (anchor ?? focus?.ref)) ?? inSight[0];
+  const place = row && { ref: row.dataset.field!, offset: top - row.getBoundingClientRect().top };
+  redraw();
+  requestAnimationFrame(() => {
+    const covered = list.querySelector<HTMLElement>('.list-head')?.offsetHeight ?? 0;
+    restoreView({
+      focus,
+      ...place && { scroll: { ref: place.ref, offset: Math.min(place.offset, -covered) } },
+    });
+  });
+}
+
 const SAVE_AFTER_MS = 250;
 
 export function useLastView(id: string, view: Pick<LastView, 'position' | 'page' | 'zoom'>, selected: Focus | null) {
@@ -96,8 +125,8 @@ export function useLastView(id: string, view: Pick<LastView, 'position' | 'page'
       const list = form();
       if (list?.clientHeight) hidden.current.scroll = scrollOf(list);
       hidden.current.centre = view.zoom > 100 ? centreOfPreview() ?? hidden.current.centre : undefined;
-      const caret = list && fieldIn(list, selected ?? undefined)?.selectionEnd;
-      const now: LastView = { ...view, ...hidden.current, ...selected && { focus: { ...selected, caret: caret ?? undefined } } };
+      const focus = selected && list ? withCaret(list, focusedIn(list) ?? selected) : selected;
+      const now: LastView = { ...view, ...hidden.current, ...focus && { focus } };
       try { localStorage.setItem(viewKey(id), JSON.stringify(now)); } catch {}
     };
     let timer = setTimeout(save, SAVE_AFTER_MS);
