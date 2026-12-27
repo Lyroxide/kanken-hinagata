@@ -1,6 +1,9 @@
 import { graphemes } from '../model/choices.ts';
 import { parseMarkup } from '../model/markup.ts';
-import type { Level, Passage } from '../model/paper.ts';
+import type { Segment } from '../model/markup.ts';
+import { levelOf } from '../model/paper.ts';
+import type { Level, Paper, Passage } from '../model/paper.ts';
+import type { Fonts } from './display.ts';
 import { reserveRuby } from './draw.ts';
 import { gothic, kanaNumbers, mincho, Sheet } from './sheet.ts';
 import type { Cell, Line } from './text.ts';
@@ -44,6 +47,7 @@ const READABLE_SIZE = 7.5;
 interface Article {
   paragraphs: Cell[][];
   credit?: Cell[];
+  charsPastGlyphLimit: number;
 }
 
 interface Column {
@@ -53,10 +57,21 @@ interface Column {
   source?: Line;
 }
 
+const columnsIn = ({ columnEm }: Block, size: number, span: number) => Math.floor(span / (columnEm * size)) + 1;
+
+function binarySearchFirst(low: number, high: number, passes: (n: number) => boolean) {
+  while (low < high) {
+    const n = Math.floor((low + high) / 2);
+    if (passes(n)) high = n;
+    else low = n + 1;
+  }
+  return low;
+}
+
 export function passages(s: Sheet, entries: Passage[]) {
   const block = BLOCKS[s.level];
   const { top, height, letter } = block;
-  const capacity = (size: number, span: number) => Math.floor(span / (block.columnEm * size)) + 1;
+  const capacity = (size: number, span: number) => columnsIn(block, size, span);
   const compose = (articles: Article[], size: number, height: number) => composeColumns(articles, size, height, block.emptyColumnsBetween);
   let size = SIZE;
   let frame = block.normal;
@@ -68,15 +83,9 @@ export function passages(s: Sheet, entries: Passage[]) {
       frame = block.compact;
       articles = prepare(s, entries, SIZE, frame);
     }
-    let low = capacity(SIZE, frame.span);
-    let high = capacity(MIN_SIZE, frame.span);
     const sizeFor = (count: number) => Math.min(SIZE, frame.span / (block.columnEm * (count - 1)));
-    while (low < high) {
-      const n = Math.floor((low + high) / 2);
-      if (compose(articles, SIZE, height * SIZE / sizeFor(n)).length <= n) high = n;
-      else low = n + 1;
-    }
-    limit = low;
+    limit = binarySearchFirst(capacity(SIZE, frame.span), capacity(MIN_SIZE, frame.span),
+      (n) => compose(articles, SIZE, height * SIZE / sizeFor(n)).length <= n);
     size = sizeFor(limit);
     columns = compose(prepare(s, entries, size, frame), size, height);
   }
@@ -104,12 +113,71 @@ export function passages(s: Sheet, entries: Passage[]) {
   });
 }
 
+export type FullSizeBudget = { columnLimit: number; columnsTaken: number[] } & (
+  | { fits: true; charsToSpare: number }
+  | { fits: false; charsToCut: number }
+);
+
+export function fullSizeBudget(paper: Paper, fonts: Fonts, passage: number): FullSizeBudget {
+  const level = levelOf(paper);
+  const block = BLOCKS[level];
+  const articles = prepare(new Sheet(fonts, level), paper.passages, SIZE, block.normal);
+  const columnLimit = columnsIn(block, SIZE, block.normal.span);
+  const count = (list: Article[]) => composeColumns(list, SIZE, block.height, block.emptyColumnsBetween).length;
+  const ends = articles.map((_, i) => count(articles.slice(0, i + 1)));
+  const columnsTaken = ends.map((end, i) => end - (ends[i - 1] ?? 0));
+  if (count(articles) <= columnLimit) {
+    const tooMany = columnLimit * block.height / SIZE + 1;
+    const firstToShrink = binarySearchFirst(1, tooMany, (n) => count(lengthen(articles, passage, n)) > columnLimit);
+    return { columnLimit, columnsTaken, fits: true, charsToSpare: firstToShrink - 1 };
+  }
+  const total = articles.reduce((sum, { paragraphs }) => sum + paragraphs.flat().length, 0);
+  const cut = binarySearchFirst(1, total, (n) => count(shortenStartingWith(passage, articles, n)) <= columnLimit);
+  const charsToCut = articles.reduce((sum, { charsPastGlyphLimit }) => sum + charsPastGlyphLimit, cut);
+  return { columnLimit, columnsTaken, fits: false, charsToCut };
+}
+
+function lengthen(articles: Article[], passage: number, by: number): Article[] {
+  const added = Array<Cell>(by).fill(spaceCell(SIZE, mincho(SIZE)));
+  return articles.map((article, i) => {
+    if (i !== passage) return article;
+    const last = article.paragraphs.at(-1) ?? [];
+    return { ...article, paragraphs: [...article.paragraphs.slice(0, -1), [...last, ...added]] };
+  });
+}
+
+function shortenStartingWith(passage: number, articles: Article[], by: number): Article[] {
+  const shorter = [...articles];
+  for (const i of [passage, ...articles.keys()]) {
+    const { paragraphs } = shorter[i];
+    const length = paragraphs.flat().length;
+    const cut = Math.min(by, length);
+    shorter[i] = { ...shorter[i], paragraphs: keepStart(paragraphs, length - cut) };
+    by -= cut;
+  }
+  return shorter;
+}
+
+function keepStart([lettered = [], ...others]: Cell[][], length: number): Cell[][] {
+  const kept = [lettered.slice(0, length)];
+  let left = length - lettered.length;
+  for (const cells of others) {
+    if (left <= 0) break;
+    kept.push(cells.slice(0, left));
+    left -= cells.length;
+  }
+  return kept;
+}
+
+const lengthOf = (parts: Segment[]) => parts.reduce((sum, { text }) => sum + text.length, 0);
+
 function prepare(s: Sheet, entries: Passage[], size: number, { rubyScale, joinParagraphsWithEm }: PassageFrame): Article[] {
   const style = mincho(size);
   let kaki = 0;
   let yomi = 0;
   let remaining = MAX_GLYPHS;
   return entries.map(({ body, source }, passage) => {
+    let charsPastGlyphLimit = 0;
     const bounded = (text: string) => {
       const chars = graphemes(text);
       const take = Math.min(remaining, chars.length);
@@ -120,16 +188,18 @@ function prepare(s: Sheet, entries: Passage[], size: number, { rubyScale, joinPa
     };
     const paragraphs: Cell[][] = [];
     for (const paragraph of body.trim().split(/\r?\n/)) {
+      const parts = parseMarkup(paragraph.trim());
+      charsPastGlyphLimit += lengthOf(parts);
       if (remaining <= 0) {
         s.clip(`passages.${passage}`);
-        break;
+        continue;
       }
-      const parts = parseMarkup(paragraph.trim());
       if (!parts.length) remaining--;
       for (const part of parts) {
         part.text = bounded(part.text);
         if (part.kind === 'ruby') part.ruby = bounded(part.ruby);
       }
+      charsPastGlyphLimit -= lengthOf(parts);
       const cells = markupCells(parts, style, s.fonts, {
         wavy: true,
         rubyScale,
@@ -146,7 +216,7 @@ function prepare(s: Sheet, entries: Passage[], size: number, { rubyScale, joinPa
     const title = bounded(source.trim().replace(/^（(.+)）$/, '$1').replace(/より$/, ''));
     const credit = title ? markupCells(parseMarkup(`（${title}より）`), style, s.fonts, { rubyScale }) : undefined;
     if (credit) reserveRuby(credit, true);
-    return { paragraphs, credit };
+    return { paragraphs, credit, charsPastGlyphLimit };
   });
 }
 

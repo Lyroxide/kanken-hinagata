@@ -1890,6 +1890,61 @@ async function assertMarksDoNotMoveText(p: Page) {
   assert.deepEqual(numbered, plain, `Marks move the text at ${p.viewportSize()!.width}px`);
 }
 
+async function spaceBudget(p: Page) {
+  track(p);
+  const paper = structuredClone(referencePaper);
+  paper.passages = [{ body: '庭に花が咲く。'.repeat(80), source: '某「庭の記」' }, { body: '雪が降る。'.repeat(60), source: '某「雪の記」' }];
+  await openReferenceDraft(p, paper);
+  await ready(p);
+  await p.locator('.section-link').last().click();
+  const budget = p.locator('.space-budget');
+  const body = p.locator('.passage-text textarea');
+  const points = async () => Number((await p.locator('.print-type').innerText()).match(/[\d.]+/)![0]);
+  const shows = (text: string) => budget.filter({ hasText: new RegExp(`^${text}$`) }).waitFor();
+  const add = async (text: string) => {
+    await body.evaluate((el: HTMLTextAreaElement) => {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    await p.keyboard.insertText(text);
+  };
+  await budget.filter({ hasText: 'で縮小' }).waitFor();
+  const room = Number((await budget.innerText()).match(/\d+/)![0]);
+  const fullSize = await points();
+  await add('あ');
+  await shows(`あと約${room - 1}字で縮小`);
+  await add('あ'.repeat(room - 1));
+  await shows('余裕なし');
+  await ready(p);
+  assert.equal(await points(), fullSize, 'The passages shrink before the room is used up');
+  assert.equal(await budget.locator('.excess').count(), 0);
+  await screenshot(p, 'budget-full');
+  await add('あ'.repeat(12));
+  await budget.filter({ hasText: '約12字超過' }).waitFor();
+  await ready(p);
+  assert(await points() < fullSize, 'The passages keep their size past the room');
+  assert.equal(await budget.innerText(), `約12字超過（${(await points()).toFixed(1)} pt）`);
+  assert.equal(await budget.locator('.excess').count(), 1);
+  await screenshot(p, 'budget-over');
+  await p.getByLabel('用紙サイズ').selectOption('A4');
+  assert.equal(await budget.innerText(), `約12字超過（${(await points()).toFixed(1)} pt）`);
+  await p.getByLabel('用紙サイズ').selectOption('B4');
+  for (const width of [320, 360, 390, 768, 851, 930, 1152, 1366]) {
+    await p.setViewportSize({ width, height: 740 });
+    assert(await p.locator('.form-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth), `The space budget overflows at ${width}px`);
+  }
+  await body.press('Backspace');
+  await budget.filter({ hasText: '約11字超過' }).waitFor();
+  await p.locator('.article-tabs button').nth(1).click();
+  await budget.filter({ hasText: '字超過' }).waitFor();
+  assert.equal(await budget.locator('.space-bar i').nth(1).getAttribute('class'), 'here');
+  await p.getByRole('button', { name: '文章を追加' }).click();
+  await budget.locator('.here').waitFor();
+  assert.equal(await budget.locator('.space-bar i:not(.excess)').count(), 3);
+  await p.close();
+  console.log('The space budget counts down to the size change, follows cuts, paper and passage, and fits narrow screens.');
+}
+
 async function passageEditing(p: Page) {
   track(p);
   const button = (name: string) => p.getByRole('button', { name, exact: true });
@@ -2349,6 +2404,7 @@ try {
       [printedIdioms, desk],
       [zooming, desk],
       [resizing, desk],
+      [spaceBudget, desk],
       [passageEditing, desk],
       [finding, desk],
       [dropping, desk],

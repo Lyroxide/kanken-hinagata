@@ -310,7 +310,7 @@ export function App() {
           </div>
         </aside>
         <Editor key={workspace.editorKey} paper={paper} change={change} position={active} go={go}
-          openMenu={() => setMenu(true)} onFocus={focus} problems={problems} issues={issues} fonts={state.proof?.fonts} check={check}
+          openMenu={() => setMenu(true)} onFocus={focus} problems={problems} issues={issues} proof={state.proof} size={size} check={check}
           openedRow={openedRow} openRow={openRow}>
           <Navigator {...{ paper, position: active, selected, problems, issues, gaps, next: gap, jump, fill }} />
           <ReviewSteps allProblems={[...lastProofProblems, ...repeats, ...flagged]} paper={paper} place={review} visit={visit} open={openList} unflag={flag}

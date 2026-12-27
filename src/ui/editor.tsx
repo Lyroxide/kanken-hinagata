@@ -1,7 +1,6 @@
 import { ArrowRight, ClipboardList, Copy, ListChecks, PanelLeft, Rows2, Rows4 } from 'lucide-preact';
 import type { ComponentChildren } from 'preact';
 import { useContext, useState } from 'preact/hooks';
-import type { FontStore } from '../fonts/store.ts';
 import { passageCounts } from '../model/answers.ts';
 import type { Problem } from '../model/check.ts';
 import { isFlagged } from '../model/flags.ts';
@@ -9,6 +8,7 @@ import { parseRows } from '../model/paste.ts';
 import { defaultTitle } from '../model/paper.ts';
 import type { Meta, Paper } from '../model/paper.ts';
 import { columnOf, fillRows, tableText } from '../model/table.ts';
+import type { PaperSize } from '../render/pdf.ts';
 import { BulkDialog } from './bulk.tsx';
 import type { BulkStart } from './bulk.tsx';
 import { IconButton, Notify, Ribbon } from './controls.tsx';
@@ -17,6 +17,7 @@ import { Warnings } from './issues.tsx';
 import type { Issues } from './issues.tsx';
 import { focusOf, keepPlace } from './last-view.ts';
 import { PassageEditor, PassageTabs } from './passages.tsx';
+import type { Proof } from './proof.ts';
 import { Field, Questions } from './questions.tsx';
 import { nextPosition, positionLabel, questionsAt, rowRange, sections, tableAt, tabsOf } from './sections.ts';
 import type { Change, Focus, Position } from './sections.ts';
@@ -53,7 +54,8 @@ function Cover({ paper, change, issues }: { paper: Paper; change: Change; issues
 }
 
 interface Props {
-  fonts?: FontStore;
+  proof: Proof | null;
+  size: PaperSize;
   paper: Paper;
   change: Change;
   position: Position;
@@ -68,7 +70,7 @@ interface Props {
   children?: ComponentChildren;
 }
 
-export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, problems, issues, check, openedRow, openRow, children }: Props) {
+export function Editor({ paper, proof, size, change, position, go, openMenu, onFocus, problems, issues, check, openedRow, openRow, children }: Props) {
   const { section, tab } = position;
   const [bulk, setBulk] = useState<BulkStart | null>(null);
   const [layout, setLayout] = useState(savedLayout);
@@ -156,8 +158,8 @@ export function Editor({ paper, fonts, change, position, go, openMenu, onFocus, 
         }
       }}>
         {section === 'meta' && <Cover paper={paper} change={change} issues={issues} />}
-        {section === 'passages' && <PassageEditor {...passageProps} />}
-        {name && <Questions {...{ name, tab, paper, change, issues, fonts }} listing={layout === 'list'} opened={openedRow} setOpened={openRow} />}
+        {section === 'passages' && <PassageEditor {...passageProps} proof={proof} size={size} />}
+        {name && <Questions {...{ name, tab, paper, change, issues }} fonts={proof?.fonts} listing={layout === 'list'} opened={openedRow} setOpened={openRow} />}
         <button class="button next-section" onClick={(e) => {
           if (!next) return check();
           go(next);

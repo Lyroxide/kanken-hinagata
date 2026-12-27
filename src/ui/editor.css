@@ -695,13 +695,22 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 
 .flag:hover:not(:disabled), .flag[aria-pressed=true] { color: var(--later); }
 .flag[aria-pressed=true] svg { fill: currentColor; }
 .passage-body .prompt-footer {
+  flex-wrap: wrap;
   justify-content: flex-start;
+  margin-top: 6px;
   padding: 6px 0;
   background: var(--paper);
   position: sticky;
   bottom: -24px;
   z-index: 1;
 }
+.space-budget { order: 1; margin-left: auto; font-size: 12px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.space-budget b { font-weight: 600; color: var(--ink); }
+.space-budget.over, .space-budget.over b { color: var(--warn); }
+.space-bar { position: absolute; inset: 0 0 auto; display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--line); }
+.space-bar i { box-shadow: inset -1px 0 var(--paper); background: var(--control-hover); }
+.space-bar .here { background: var(--success); }
+.space-bar .excess { position: absolute; inset: 0 0 0 auto; background: var(--warn); }
 .passage-body { scroll-margin-bottom: 48px; }
 .form-scroll:has(.passage-body .reading-bar) { scroll-padding-bottom: 0; }
 .passage-answers h3 { padding-bottom: 10px; }
@@ -762,7 +771,7 @@ mark { background: var(--highlight); color: var(--ink); border-radius: 2px; }
   .table-tools { gap: 2px; }
 }
 @container editor (max-width: 385px) {
-  .points { display: none; }
+  .points, .space-budget .detail { display: none; }
 }
 @media (max-width: 370px) {
   .editor-heading h1 { font-size: 18px; }
