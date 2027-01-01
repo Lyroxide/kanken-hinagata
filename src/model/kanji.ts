@@ -30,7 +30,7 @@ export function levelOf(ch: string) {
 }
 
 export interface CharacterIssue {
-  kind: 'variant' | 'outside';
+  kind: 'variant' | 'outside' | 'level1';
   char: string;
   standard?: string;
   start: number;
@@ -50,6 +50,11 @@ export function characterIssues(text: string, hasRuby = false): CharacterIssue[]
     }
   }
   return issues;
+}
+
+export function level1Kanji(word: string): CharacterIssue[] {
+  return Array.from(kanjiIn(word), ({ 0: char, index: start }): CharacterIssue => ({ kind: 'level1', char, start, end: start + char.length }))
+    .filter(({ char }) => levelOf(char) === '1');
 }
 
 export function partIssues(parts: Segment[], rubyOnceSuffices = false): CharacterIssue[][] {

@@ -197,6 +197,49 @@ describe('checks of 準一級', () => {
     expect(chars('〔髙／たか〕と髙。', 'text', false)).toEqual(['髙']);
   });
 
+  it('warns of 一級 kanji that are read or written, but not of those in the text around them', () => {
+    const found = (edit: (paper: Jun1Paper) => void) => {
+      const paper = structuredClone(reference);
+      edit(paper);
+      return checkPaper(paper, fonts).filter((p) => p.kanji?.kind === 'level1');
+    };
+    const tested = found((p) => {
+      p.yomi[0] = { text: '驟雨の［驟雨］だ。', answer: 'しゅうう' };
+      p.onkun[1].kunWord = '驟い';
+      p.kaki[2].answer = '集雨／驟雨';
+      p.goji[0].right = '驟';
+      p.yojiKaki.items[0].word = '驟雨定規';
+      p.yojiImi.items[0] = { ...p.yojiImi.items[0], word: '安車驟雨', half: 'last' };
+      p.tairui.items[0].answer = '驟雨';
+      p.koji[0].answer = '驟驟';
+      p.passages[0].body = '驟雨と〔驟／しゅう〕と［驟雨｜しゅうう］と【シュウウ｜驟雨】。';
+    });
+    expect(tested.map(({ ref, answer, kanji }) => [ref, answer, kanji!.field, kanji!.start])).toEqual([
+      ['yomi.0', undefined, 'text', 3], ['onkun.1', undefined, 'kunWord', 0], ['kaki.2', undefined, 'answer', 3],
+      ['goji.0', undefined, 'right', 0], ['yojiKaki.items.0', undefined, 'word', 0], ['yojiImi.items.0', undefined, 'word', 2],
+      ['tairui.items.0', undefined, 'answer', 0], ['koji.0', undefined, 'answer', 0],
+      ['passages.0', 0, 'body', 5], ['passages.0', 1, 'answer.1', 0],
+    ]);
+    expect(tested[0].message).toBe('1番の「驟雨」の「驟」は一級配当漢字です（準一級の出題範囲外）');
+    expect(tested[3].message).toBe('1番の「驟」は一級配当漢字です（準一級の出題範囲外）');
+    expect(tested.every((p) => p.level === 'warning' && !p.blocksPrint && p.confirmKey)).toBe(true);
+
+    expect(found((p) => {
+      p.yomi[0].text = '驟雨の［碩学］だ。';
+      p.goji[0].text += '驟雨';
+      p.kyotsu.items[0].first += '驟雨';
+      p.yojiKaki.items[0].word = '杓子驟雨';
+      p.yojiImi.items[0] = { ...p.yojiImi.items[0], word: '驟雨蒲輪', half: 'last', meaning: '驟雨のこと。' };
+      p.yojiImi.dummies[0].word = '驟雨帯礪';
+      p.tairui.items[0].word = '驟雨';
+      p.passages[0].body += '驟雨。';
+      p.meta.title = '驟雨模試';
+    })).toEqual([]);
+    const first = emptyPaper();
+    first.kaki[0].answer = '驟雨';
+    expect(checkPaper(first, fonts).filter((p) => p.kanji)).toEqual([]);
+  });
+
   it('uses the kanji really printed on its blank pages as the fixed text', () => {
     const paper = emptyPaper('jun1');
     paper.meta = { title: 'す', date: 'あ', edition: '', author: '', note: '' };

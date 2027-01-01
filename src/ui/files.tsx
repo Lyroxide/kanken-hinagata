@@ -260,7 +260,7 @@ export function ExportDialog({ size, setSize, unconfirmedProblems, proof, error,
             <CircleAlert /><span>{blocked ? '印刷できない項目を確認してください' : <>
               未入力・要確認の項目が{unconfirmedProblems.length}件あります
               {!!overlaps && <small>うち重複・答えのヒント {overlaps}件</small>}
-              {!!characters && <small>うち漢字の確認 {characters}件（異体字・配当外漢字）</small>}
+              {!!characters && <small>うち漢字の確認 {characters}件（異体字・配当外漢字など）</small>}
             </>}</span>
             <ChevronRight />
           </button>}

@@ -1014,8 +1014,15 @@ async function jun1(p: Page) {
   assert.match(await p.title(), /漢検準一級 模試メーカー/);
   assert.equal(await p.locator('.section-link').count(), 10);
 
-  await section('表外の読み');
   const row = p.locator('.question-row').first();
+  await p.locator('.section-link').first().click();
+  await row.locator('textarea').fill('驟雨の［驟雨｜しゅうう］だ。');
+  await row.locator('.kanji-issue').click();
+  await selected(p, 'text', '驟', 3);
+  assert.equal(await row.locator('.mirror .flagged').count(), 1, 'Only the 一級 kanji being read is flagged');
+  await screenshot(p, 'jun1-level');
+  await row.locator('textarea').fill('');
+  await section('表外の読み');
   await row.locator('textarea').fill('［直｜ただ］ちに行く。');
   assert.equal(await row.locator('input').inputValue(), 'ただ');
   await section('共通の漢字');
@@ -1030,7 +1037,7 @@ async function jun1(p: Page) {
   assert.equal(await row.locator('textarea').inputValue(), '驟雨で堅康を損なう。');
   assert.deepEqual([await row.locator('[name=wrong]').inputValue(), await row.locator('[name=right]').inputValue()], ['堅', '健']);
   await ready(p);
-  assert.equal(await row.locator('.flagged').count(), 0, '一級 kanji are not flagged in 準一級');
+  assert.equal(await row.locator('.flagged').count(), 0, '一級 kanji in the text are not flagged in 準一級');
   await screenshot(p, 'jun1-goji');
   const typed = await saved(p);
   assert.equal(typed.level, 'jun1');
@@ -1357,7 +1364,7 @@ async function navigating(p: Page) {
   await section('熟字訓');
   assert.deepEqual(await states('blocked'), ['3']);
 
-  await section('読み');
+  await p.locator('.section-link').first().click();
   const mark = (i: number) => p.locator(`[data-field="yomi.${i}"] .number`);
   await mark(3).hover();
   assert(await mark(3).evaluate((el) => {
@@ -1507,7 +1514,7 @@ async function listing(p: Page) {
   assert(await top('yomi.12') <= lower);
   await button('元に戻す').click();
   await section('書き取り');
-  await section('読み');
+  await p.locator('.section-link').first().click();
   assert.equal(await p.locator('.question-row.open').count(), 0);
 
   const order = await answers();

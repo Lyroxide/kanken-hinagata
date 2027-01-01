@@ -4,7 +4,7 @@ import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { toKatakana, WORD } from '../model/edit.ts';
 import { annotate, editInline, inlineText, markText, rubyText, writingText } from '../model/inline.ts';
 import type { Annotation, Range } from '../model/inline.ts';
-import { kanjiIn, partIssues, standardForm } from '../model/kanji.ts';
+import { kanjiIn, level1Kanji, partIssues, standardForm } from '../model/kanji.ts';
 import type { CharacterIssue } from '../model/kanji.ts';
 import { alternatives, parseMarkup, parseQuestion } from '../model/markup.ts';
 import type { MarkStyle } from '../model/markup.ts';
@@ -160,7 +160,10 @@ export function MarkedField({ source, label, name, style, placeholder, onChange,
   const parts = style ? parseQuestion(source, style) : parseMarkup(source);
   const passage = !style && !name;
   const jun1 = useContext(PaperLevel) === 'jun1';
-  const issues = partIssues(parts, jun1);
+  const issues = partIssues(parts, jun1).map((found, i) => {
+    const part = parts[i];
+    return jun1 && part.kind === 'mark' && part.style === 'yomi' ? [...found, ...level1Kanji(part.text)] : found;
+  });
   const value = parts.map((part) => part.text).join('');
   const annotations = annotate(parts);
   const markRanges = annotations.filter(({ part }) => part.kind === 'mark');

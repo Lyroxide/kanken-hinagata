@@ -4,15 +4,15 @@ import { graphemes, splitYoji, yojiHalf } from './choices.ts';
 import { confirmKey, unconfirmed } from './confirm.ts';
 import { checkHomophones } from './homophones.ts';
 import type { Misplaced } from './homophones.ts';
-import { inlineText } from './inline.ts';
-import { inspectField, kanjiIn, kanjiMessage, levelOf, standardForm } from './kanji.ts';
+import { annotate, inlineText } from './inline.ts';
+import { inspectField, kanjiIn, kanjiMessage, level1Kanji, levelOf, standardForm } from './kanji.ts';
 import type { KanjiIssue } from './kanji.ts';
 import { alternatives, BLANK, parseMarkup, parseQuestion } from './markup.ts';
 import type { MarkStyle } from './markup.ts';
 import { checkOverlaps } from './overlaps.ts';
 import type { Overlap, Place } from './overlaps.ts';
 import { COUNTS, isJun1, passageKakiCount } from './paper.ts';
-import type { ConfirmKey, Jun1Paper, Paper, Question } from './paper.ts';
+import type { ConfirmKey, Half, Jun1Paper, Paper, Question } from './paper.ts';
 
 export type Section = 'meta' | 'yomi' | 'kaki' | 'goi' | 'yoji' | 'jukujikun' | 'onkun' | 'tairui' | 'koji' | 'passages'
   | 'hyogai' | 'kyotsu' | 'goji';
@@ -92,8 +92,7 @@ class Report {
     this.problems.push({ ...this.place, level: 'warning', blocksPrint: true, message: this.who + message });
   }
 
-  spelling(kanji: KanjiIssue, who: string) {
-    const message = kanjiMessage(kanji);
+  spelling(kanji: KanjiIssue, who: string, message = kanjiMessage(kanji)) {
     this.problems.push({
       ...this.place, level: 'warning', kanji, message: who + message,
       confirmKey: confirmKey(this.ref, `${kanji.field} ${message}`),
@@ -120,6 +119,17 @@ class Report {
   kanji(name: string, value: string) {
     const odd = alternatives(value).find((v) => !KANJI.test(v) || !ONLY_KANJI.test(v));
     if (odd) this.warn(`の${name}「${odd}」に漢字${KANJI.test(odd) ? '以外の文字があります' : 'がありません'}`);
+  }
+
+  withinJun1(field: string, word: string, offset = 0) {
+    const seen = new Set<string>();
+    for (const issue of level1Kanji(word)) {
+      const { char, start, end } = issue;
+      if (seen.has(char)) continue;
+      seen.add(char);
+      this.spelling({ ...issue, field, count: 1, canRuby: false, start: offset + start, end: offset + end }, this.who,
+        `${word === char ? '' : `「${word}」の`}「${char}」は一級配当漢字です（準一級の出題範囲外）`);
+    }
   }
 
   fourKanji(word: string) {
@@ -239,6 +249,7 @@ export function checkPaper(paper: Paper, fonts?: Fonts): Problem[] {
   questions('koji', 'kaki');
   checkPassages(paper, problems, at);
   checkCharacters(paper, fonts, at);
+  if (isJun1(paper)) checkTestedLevel(paper, at);
   for (const misplaced of checkHomophones(paper)) problems.push({ ...aboutPlaces(misplaced.places, misplaced.message), misplaced });
   for (const overlap of checkOverlaps(paper)) problems.push(overlapProblem(overlap));
   return problems;
@@ -385,6 +396,50 @@ function checkCharacters(paper: Paper, fonts: Fonts | undefined, at: At) {
   list('kyotsu', 'kyotsu.items', paper.kyotsu.items);
   list('kyotsu', 'kyotsu.dummies', paper.kyotsu.dummies);
   list('goji', 'goji', paper.goji);
+}
+
+function checkTestedLevel(paper: Jun1Paper, at: At) {
+  const words = (report: Report, field: string, text: string, part = (word: string) => ({ word, offset: 0 })) => {
+    for (const whole of alternatives(text)) {
+      const { word, offset } = part(whole);
+      report.withinJun1(field, word, text.indexOf(whole) + offset);
+    }
+  };
+  const half = (which: Half) => (whole: string) => {
+    const [first, last] = splitYoji(whole);
+    return which === 'first' ? { word: first, offset: 0 } : { word: last, offset: first.length };
+  };
+  paper.yomi.forEach(({ text }, i) => {
+    for (const { part, start } of annotate(parseQuestion(text, 'yomi'))) {
+      if (part.kind === 'mark') at('yomi', `yomi.${i}`, `${i + 1}番の`).withinJun1('text', part.text, start);
+    }
+  });
+  paper.onkun.forEach((item, i) => {
+    for (const field of ['jukugo', 'kunWord'] as const) words(at('onkun', `onkun.${i}`, `${kanaNumbers[i]}の`), field, item[field]);
+  });
+  paper.kaki.forEach(({ answer }, i) => words(at('kaki', `kaki.${i}`, `${i + 1}番の`), 'answer', answer));
+  paper.goji.forEach(({ wrong, right }, i) => {
+    const report = at('goji', `goji.${i}`, `${i + 1}番の`);
+    words(report, 'wrong', wrong);
+    words(report, 'right', right);
+  });
+  paper.yojiKaki.items.forEach(({ word }, i) =>
+    words(at('yoji', `yojiKaki.items.${i}`, `問1の${i + 1}番の`), 'word', word, half(yojiHalf(i))));
+  paper.yojiImi.items.forEach((item, i) =>
+    words(at('yoji', `yojiImi.items.${i}`, `問2の${i + 1}番の`), 'word', item.word, half(item.half)));
+  paper.tairui.items.forEach(({ answer }, i) => words(at('tairui', `tairui.items.${i}`, `${i + 1}番の`), 'answer', answer));
+  paper.koji.forEach(({ answer }, i) => words(at('koji', `koji.${i}`, `${i + 1}番の`), 'answer', answer));
+  const marks = passageMarks(paper.passages);
+  paper.passages.forEach(({ body }, i) => {
+    const numbered = marks.filter((mark) => mark.passage === i);
+    annotate(parseMarkup(body)).filter(({ part }) => part.kind === 'mark').forEach(({ part, start }, n) => {
+      const { style, number, answer } = numbered[n];
+      const label = style === 'kaki' ? `書き取り${number}` : `読み${kanaNumbers[number - 1] ?? number}`;
+      const report = at('passages', `passages.${i}`, `文章${String.fromCharCode(65 + i)}の${label}の`, '', n);
+      if (style === 'kaki') words(report, `answer.${n}`, answer);
+      else report.withinJun1('body', part.text, start);
+    });
+  });
 }
 
 export interface Progress {
